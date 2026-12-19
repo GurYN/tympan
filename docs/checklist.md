@@ -113,3 +113,15 @@ that touches the app.
 
 - [ ] Putting the Mac to sleep and waking it leaves dictation working.
 - [ ] CPU use stays below 1 % when idle (N5).
+
+## Release
+
+On a Mac that has never run Tympan, with the notarized disk image downloaded from the network:
+
+- [ ] The image opens without a Gatekeeper warning; dragging Tympan to Applications works.
+- [ ] The first launch shows only the usual "downloaded from the Internet" confirmation.
+- [ ] The welcome window downloads the model, and the first dictation works.
+- [ ] Microphone, Accessibility and Screen & System Audio Recording are each asked on first
+      use, and stay granted after quitting and reopening Tympan.
+- [ ] "Launch at login" works from the installed copy.
+- [ ] About shows version 0.5.0, and "Acknowledgements…" shows the licences.

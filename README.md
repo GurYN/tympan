@@ -140,8 +140,30 @@ The test fixtures in `Tests/TympanEngineTests/Fixtures` are two 10-second clips 
 voice, French and English, with their text, and a LibriSpeech clip (CC-BY-4.0) taken from Fermion
 Research's checks.
 
+## Releasing
+
+`scripts/release.sh` builds the app for distribution. It needs a "Developer ID Application"
+certificate in the keychain.
+
+```bash
+scripts/release.sh                      # signed disk image in dist/
+scripts/release.sh --notarize PROFILE   # also notarized by Apple and stapled
+```
+
+The first form sends nothing to Apple; the image opens on the Mac that built it, and Gatekeeper
+warns on any other. The second form sends the image to Apple's notary service, with a keychain
+profile made once with `xcrun notarytool store-credentials`. Only a notarized image installs
+without a warning.
+
+The app runs under the hardened runtime with a single entitlement, the microphone
+(`App/Config/Tympan.entitlements`). It is not sandboxed: pasting into other applications and
+recording their sound are not possible from the sandbox.
+
 ## License
 
 The code is released under the MIT License; see `LICENSE`. The Phonon-2.5 weights are not part of
 this repository and keep their CC-BY-4.0 license. Phonon-2.5 is made by Fermion Research and
 derives from NVIDIA's Parakeet TDT 0.6B v3.
+
+The licences of the libraries shipped in the app are in `App/Resources/Acknowledgements.txt`,
+shown in the About window.

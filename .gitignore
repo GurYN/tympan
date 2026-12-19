@@ -7,4 +7,6 @@ xcuserdata/
 
 # Local signing settings and the generated Xcode project
 App/Config/Local.xcconfig
-App/Tympan.entitlements
+
+# Release builds and disk images
+dist/

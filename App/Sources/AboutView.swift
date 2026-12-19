@@ -9,6 +9,13 @@ struct AboutView: View {
     return "Version \(short) (\(build))"
   }
 
+  @State private var showsAcknowledgements = false
+
+  /// The licences of what Tympan includes, shipped in the bundle.
+  private static let acknowledgements: String =
+    Bundle.main.url(forResource: "Acknowledgements", withExtension: "txt")
+    .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+
   var body: some View {
     VStack(spacing: 12) {
       Image(nsImage: NSApp.applicationIconImage)
@@ -30,8 +37,29 @@ struct AboutView: View {
       }
       .font(.callout)
       .frame(maxWidth: .infinity, alignment: .leading)
+
+      Button("Acknowledgements…") { showsAcknowledgements = true }
     }
     .padding(28)
     .frame(width: 420)
+    .sheet(isPresented: $showsAcknowledgements) {
+      VStack(spacing: 0) {
+        ScrollView {
+          Text(Self.acknowledgements)
+            .font(.system(.caption, design: .monospaced))
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+        }
+        Divider()
+        HStack {
+          Spacer()
+          Button("Done") { showsAcknowledgements = false }
+            .keyboardShortcut(.defaultAction)
+        }
+        .padding(12)
+      }
+      .frame(width: 620, height: 480)
+    }
   }
 }

@@ -2,7 +2,7 @@
 
 PRODUCT_NAME = Tympan
 PRODUCT_BUNDLE_IDENTIFIER = com.vincidev.tympan
-MARKETING_VERSION = 0.1.0
+MARKETING_VERSION = 0.5.0
 CURRENT_PROJECT_VERSION = 1
 SWIFT_VERSION = 6.0
 MACOSX_DEPLOYMENT_TARGET = 15.0
@@ -17,6 +17,7 @@ INFOPLIST_KEY_NSHumanReadableCopyright = MIT License
 INFOPLIST_KEY_NSMicrophoneUsageDescription = Tympan listens to the microphone while you dictate and turns your speech into text on this Mac. No audio leaves the machine.
 
 ENABLE_HARDENED_RUNTIME = YES
+CODE_SIGN_ENTITLEMENTS = App/Config/Tympan.entitlements
 // Signed to run locally by default. Local.xcconfig, which is not versioned, can set a team so
 // that macOS keeps the Microphone and Accessibility permissions from one build to the next.
 CODE_SIGN_STYLE = Automatic
