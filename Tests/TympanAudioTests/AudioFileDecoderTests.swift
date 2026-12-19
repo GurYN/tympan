@@ -25,11 +25,11 @@ import Testing
     return url
   }
 
-  @Test func decodesStereo44kTo16kMono() throws {
+  @Test func decodesStereo44kTo16kMono() async throws {
     let url = try writeStereoSine(sampleRate: 44_100, seconds: 2)
     defer { try? FileManager.default.removeItem(at: url) }
 
-    let samples = try AudioFileDecoder.decode(url)
+    let samples = try await AudioFileDecoder.decode(url)
 
     // Two seconds at 16 kHz, give or take the resampler's latency.
     #expect(abs(samples.count - 32_000) < 200)
@@ -38,15 +38,29 @@ import Testing
     #expect(peak > 0.35 && peak < 0.45)
   }
 
-  @Test func keeps16kMonoLength() throws {
+  @Test func keeps16kMonoLength() async throws {
     let url = try writeStereoSine(sampleRate: 16_000, seconds: 1)
     defer { try? FileManager.default.removeItem(at: url) }
 
-    #expect(try AudioFileDecoder.decode(url).count == 16_000)
+    #expect(try await AudioFileDecoder.decode(url).count == 16_000)
   }
 
-  @Test func reportsUnreadableFile() {
+  @Test func reportsUnreadableFile() async {
     let url = URL(fileURLWithPath: "/nonexistent/tympan.wav")
-    #expect(throws: AudioDecodingError.self) { try AudioFileDecoder.decode(url) }
+    await #expect(throws: AudioDecodingError.self) { try await AudioFileDecoder.decode(url) }
+  }
+
+  @Test func streamsBlocksInOrder() async throws {
+    let url = try writeStereoSine(sampleRate: 48_000, seconds: 3)
+    defer { try? FileManager.default.removeItem(at: url) }
+
+    let reader = try await AudioFileReader.open(url)
+    var total = 0
+    for try await block in reader.blocks() {
+      #expect(!block.isEmpty)
+      total += block.count
+    }
+    #expect(abs(reader.duration - 3) < 0.01)
+    #expect(abs(total - 48_000) < 200)
   }
 }

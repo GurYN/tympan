@@ -91,7 +91,7 @@ struct PhononEngineTests {
   }
 
   private func transcribe(_ name: String) async throws -> Transcript {
-    let samples = try AudioFileDecoder.decode(try fixture(name))
+    let samples = try await AudioFileDecoder.decode(try fixture(name))
     return try await Self.shared.get().transcribe(samples)
   }
 
@@ -121,7 +121,7 @@ struct PhononEngineTests {
   }
 
   @Test func wordTimingsFollowTheAudioClock() async throws {
-    let samples = try AudioFileDecoder.decode(try fixture("sample-fr.wav"))
+    let samples = try await AudioFileDecoder.decode(try fixture("sample-fr.wav"))
     let duration = Double(samples.count) / engineSampleRate
     let transcript = try await Self.shared.get().transcribe(samples)
 
@@ -130,6 +130,25 @@ struct PhononEngineTests {
     #expect(words.allSatisfy { $0.start >= 0 && $0.end >= $0.start && $0.end <= duration + 0.1 })
     #expect(zip(words, words.dropFirst()).allSatisfy { $0.start <= $1.start })
     #expect(transcript.text == words.map(\.text).joined(separator: " "))
+  }
+
+  /// Long audio: the reference clip repeated eight times, cut at silences then reassembled.
+  @Test func longAudioLosesAndDoublesNoWord() async throws {
+    let clip = try await AudioFileDecoder.decode(try fixture("librispeech-1089-134686-0000.flac"))
+    let pause = [Float](repeating: 0, count: Int(0.7 * engineSampleRate))
+    let samples = (0..<8).flatMap { _ in clip + pause }
+    let reference = [String](
+      repeating: "He hoped there would be stew for dinner, turnips and carrots and bruised "
+        + "potatoes and fat mutton pieces to be ladled out in thick, peppered, flour fattened sauce",
+      count: 8
+    ).joined(separator: " ")
+
+    let transcript = try await ChunkedTranscriber(engine: Self.shared.get()).transcribe(samples)
+
+    #expect(wordErrorRate(reference: reference, hypothesis: transcript.text) == 0)
+    let starts = transcript.words.map(\.start)
+    #expect(starts == starts.sorted())
+    #expect((transcript.words.last?.end ?? 0) <= Double(samples.count) / engineSampleRate)
   }
 
   @Test func silenceGivesNoText() async throws {

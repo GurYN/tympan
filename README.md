@@ -4,8 +4,8 @@ Local speech-to-text for macOS, written in Swift. Tympan turns speech into text 
 the Phonon-2.5 model running on the Apple Neural Engine. No audio or text leaves the machine; the
 network is only used to download the model.
 
-The engine and a minimal command-line tool work. File formats, subtitles, the menu bar app,
-dictation and application audio capture are not built yet.
+The engine, the file pipeline and the command-line tool work. The menu bar app, dictation and
+application audio capture are not built yet.
 
 ## Requirements
 
@@ -21,20 +21,23 @@ into that folder; `manifest.json`, `decoder.bin` and `Phonon-2.5.mlpackage` are 
 needs. The `TYMPAN_MODEL_DIR` variable or the `--model-dir` option point to another folder.
 
 The first time a Mac uses the model, the Neural Engine prepares each of its four windows (5, 10,
-15 and 35 seconds) separately: about 90 seconds each on an M1 Pro. A first run that seems
-stuck is in that preparation. It may happen again after a rebuild.
+15 and 35 seconds) separately: about 90 seconds each on an M1 Pro, six minutes for all four. A
+first run that seems stuck is in that preparation. It may happen again after a rebuild.
 
 ## Usage
 
 ```bash
 swift build -c release
 
-.build/release/tympan transcribe recording.wav
-.build/release/tympan transcribe recording.wav --format json
+.build/release/tympan transcribe recording.m4a
+.build/release/tympan transcribe talk.mp4 --format srt -o talk.srt
+.build/release/tympan bench one-hour-file.m4a
 ```
 
-`transcribe` prints the text of an audio file, or JSON with a start and end time for every word.
-Run `tympan help transcribe` for the options.
+`transcribe` reads wav, mp3, m4a, aac, flac and aiff files, and the audio track of mp4 and mov
+videos. It writes plain text, `.srt` or `.vtt` subtitles, or JSON with a start and end time for
+every word. `bench` times a 10-second utterance and a whole file. Run `tympan help <command>` for
+the options.
 
 ## Development
 
@@ -52,15 +55,17 @@ TYMPAN_MODEL_DIR="$HOME/Library/Application Support/Tympan/models/Phonon-2.5-Cor
 
 | Module | Role |
 |---|---|
-| `TympanCore` | The `SpeechEngine` protocol, `Transcript` and a fake engine for tests. No UI, no model. |
-| `TympanAudio` | Audio sources. Each delivers 16 kHz mono float PCM. |
+| `TympanCore` | The `SpeechEngine` protocol, silence chunking, transcript assembly and exports. No UI, no model. |
+| `TympanAudio` | Audio sources. Each delivers 16 kHz mono float PCM, block by block. |
 | `TympanEngine` | `PhononEngine`, built on the PhononCoreML package, and the model location. |
-| `tympan` | The command-line tool: `transcribe`. |
+| `tympan` | The command-line tool: `transcribe` and `bench`. |
 
 Conventions:
 
 - Swift 6 with strict concurrency, typed errors, no `try!` or force unwrap outside tests.
 - One engine call at a time.
+- Every source goes through `ChunkedTranscriber`, so no chunk longer than 30 seconds reaches the
+  engine.
 
 `phonon-coreml` 1.1.2 was written for Phonon 2. It loads the Phonon-2.5 folder but ignores the
 manifest's `leading_pad_s` field, so `PhononEngine` prepends that quarter second of silence to
