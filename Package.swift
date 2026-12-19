@@ -1,0 +1,45 @@
+// swift-tools-version:6.0
+import PackageDescription
+
+let package = Package(
+  name: "Tympan",
+  platforms: [.macOS(.v15)],
+  products: [
+    .library(name: "TympanCore", targets: ["TympanCore"]),
+    .library(name: "TympanAudio", targets: ["TympanAudio"]),
+    .library(name: "TympanEngine", targets: ["TympanEngine"]),
+    .executable(name: "tympan", targets: ["tympan"]),
+  ],
+  dependencies: [
+    // 1.1.2 loads the Phonon-2.5 folder; PhononEngine adds the manifest's leading pad.
+    .package(url: "https://github.com/fermionresearch/phonon-coreml", exact: "1.1.2"),
+    .package(url: "https://github.com/apple/swift-argument-parser", from: "1.8.2"),
+  ],
+  targets: [
+    .target(name: "TympanCore"),
+    .target(name: "TympanAudio"),
+    .target(
+      name: "TympanEngine",
+      dependencies: [
+        "TympanCore",
+        .product(name: "PhononCoreML", package: "phonon-coreml"),
+      ]
+    ),
+    .executableTarget(
+      name: "tympan",
+      dependencies: [
+        "TympanCore",
+        "TympanAudio",
+        "TympanEngine",
+        .product(name: "ArgumentParser", package: "swift-argument-parser"),
+      ]
+    ),
+    .testTarget(name: "TympanCoreTests", dependencies: ["TympanCore"]),
+    .testTarget(name: "TympanAudioTests", dependencies: ["TympanAudio"]),
+    .testTarget(
+      name: "TympanEngineTests",
+      dependencies: ["TympanCore", "TympanAudio", "TympanEngine"],
+      resources: [.copy("Fixtures")]
+    ),
+  ]
+)
