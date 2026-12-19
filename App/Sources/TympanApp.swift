@@ -16,11 +16,13 @@ struct TympanApp: App {
       SettingsView(model: model)
         .presentedInFront()
     }
+    .windowStyle(.hiddenTitleBar)
 
     Window("Welcome to Tympan", id: WindowID.onboarding) {
       OnboardingView(model: model)
         .presentedInFront()
     }
+    .windowStyle(.hiddenTitleBar)
     .windowResizability(.contentSize)
     .defaultLaunchBehavior(.suppressed)
     .restorationBehavior(.disabled)
@@ -31,7 +33,8 @@ struct TympanApp: App {
       LibraryView(model: model)
         .presentedInFront()
     }
-    .defaultSize(width: 920, height: 580)
+    .windowStyle(.hiddenTitleBar)
+    .defaultSize(width: 980, height: 620)
     .defaultLaunchBehavior(.suppressed)
     .restorationBehavior(.disabled)
     // Opening a file with Tympan must not open this window: the app delegate handles it.
@@ -41,6 +44,7 @@ struct TympanApp: App {
       CapturePickerView(model: model)
         .presentedInFront()
     }
+    .windowStyle(.hiddenTitleBar)
     .defaultSize(width: 420, height: 460)
     .defaultLaunchBehavior(.suppressed)
     .restorationBehavior(.disabled)
@@ -51,6 +55,7 @@ struct TympanApp: App {
       AboutView()
         .presentedInFront()
     }
+    .windowStyle(.hiddenTitleBar)
     .windowResizability(.contentSize)
     .defaultLaunchBehavior(.suppressed)
     .restorationBehavior(.disabled)

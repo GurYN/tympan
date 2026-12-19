@@ -57,10 +57,10 @@ Every transcription goes to the history, a SQLite file in
 how long entries are kept, or turns the history off.
 
 "Transcribe an Application…" lets you choose a running application, or the entire system, and
-records its sound. A pill at the bottom of the screen shows the recording and carries a Stop
-button. The speech is transcribed while it is recorded; on Stop the transcript opens in the main
-window and joins the history. Only sound is recorded, never the image, and Tympan's own sound is
-left out.
+records its sound. The applications that are playing sound at that moment come first. A pill at
+the bottom of the screen shows the recording and carries a Stop button. The speech is transcribed
+while it is recorded; on Stop the transcript opens in the main window and joins the history. Only
+sound is recorded, never the image, and Tympan's own sound is left out.
 
 Settings also offers Phonon-2.5 English, an English-only model downloaded on demand, and can
 unload the model after a time without use.

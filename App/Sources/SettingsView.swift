@@ -9,14 +9,61 @@ struct SettingsView: View {
   @State private var devices: [AudioInputDevice] = []
   @State private var isConfirmingDeleteAll = false
 
-  var body: some View {
-    TabView {
-      Tab("General", systemImage: "gearshape") { generalTab }
-      Tab("Dictation", systemImage: "mic") { dictationTab }
-      Tab("History", systemImage: "clock") { historyTab }
-      Tab("Model", systemImage: "cpu") { modelTab }
+  private enum Page: String, CaseIterable, Identifiable {
+    case general = "General"
+    case dictation = "Dictation"
+    case history = "History"
+    case model = "Model"
+
+    var id: String { rawValue }
+
+    var symbol: String {
+      switch self {
+      case .general: "gearshape.fill"
+      case .dictation: "mic.fill"
+      case .history: "clock.fill"
+      case .model: "cpu.fill"
+      }
     }
-    .frame(width: 520)
+  }
+
+  @State private var page = Page.general
+
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 6) {
+        ForEach(Page.allCases) { item in
+          Button {
+            page = item
+          } label: {
+            VStack(spacing: 5) {
+              Image(systemName: item.symbol).font(.system(size: 16, weight: .medium))
+              Text(item.rawValue).font(.system(size: 11.5, weight: .medium))
+            }
+            .foregroundStyle(page == item ? Theme.accent : Theme.textSecondary)
+            .frame(width: 84, height: 52)
+            .background(
+              page == item ? Theme.accent.opacity(0.16) : .clear,
+              in: RoundedRectangle(cornerRadius: Theme.radius)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: Theme.radius))
+          }
+          .buttonStyle(.plain)
+        }
+      }
+      .padding(.top, 10)
+      .padding(.bottom, 8)
+      Rectangle().fill(Theme.stroke).frame(height: 1)
+
+      switch page {
+      case .general: generalTab
+      case .dictation: dictationTab
+      case .history: historyTab
+      case .model: modelTab
+      }
+    }
+    .frame(width: 540)
+    .themedWindow()
     .task {
       while !Task.isCancelled {
         devices = AudioDevices.inputDevices()
@@ -254,6 +301,8 @@ struct SettingsView: View {
 extension View {
   /// A settings tab: grouped form, as tall as its content.
   fileprivate func settingsPage() -> some View {
-    formStyle(.grouped).fixedSize(horizontal: false, vertical: true)
+    formStyle(.grouped)
+      .scrollContentBackground(.hidden)
+      .fixedSize(horizontal: false, vertical: true)
   }
 }

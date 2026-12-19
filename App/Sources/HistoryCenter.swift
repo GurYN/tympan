@@ -22,7 +22,10 @@ final class HistoryCenter {
   init(settings: AppSettings) {
     self.settings = settings
     do {
-      store = try HistoryStore(url: HistoryStore.defaultURL)
+      // TYMPAN_HISTORY_PATH points the app at another history file, for demonstrations.
+      let custom = ProcessInfo.processInfo.environment["TYMPAN_HISTORY_PATH"]
+      store = try HistoryStore(
+        url: custom.map { URL(fileURLWithPath: $0) } ?? HistoryStore.defaultURL)
     } catch {
       store = nil
       lastError = String(describing: error)

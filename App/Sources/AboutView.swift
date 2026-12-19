@@ -17,44 +17,61 @@ struct AboutView: View {
     .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
 
   var body: some View {
-    VStack(spacing: 12) {
+    VStack(spacing: 10) {
       Image(nsImage: NSApp.applicationIconImage)
         .resizable()
-        .frame(width: 96, height: 96)
+        .frame(width: 104, height: 104)
+        .shadow(color: Theme.accentDeep.opacity(0.6), radius: 28, y: 10)
         .accessibilityHidden(true)
-      Text("Tympan").font(.title).bold()
-      Text(version).foregroundStyle(.secondary)
-      Text("Local speech-to-text for macOS. Nothing you say leaves this Mac.")
+      Text("Tympan").font(.system(size: 28, weight: .bold))
+      Chip(text: version)
+      Text("Local speech-to-text for macOS.\nNothing you say leaves this Mac.")
+        .font(.system(size: 13.5))
+        .foregroundStyle(Theme.textSecondary)
         .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.top, 4)
 
-      Divider()
-
-      VStack(alignment: .leading, spacing: 6) {
+      VStack(alignment: .leading, spacing: 8) {
         Text("Tympan is open source, released under the MIT License.")
         Text(
           "Speech model: Phonon-2.5 by Fermion Research, derived from NVIDIA's Parakeet TDT 0.6B "
-            + "v3, used under the CC-BY-4.0 licence.")
+            + "v3, used under the CC-BY-4.0 licence."
+        )
+        .fixedSize(horizontal: false, vertical: true)
       }
-      .font(.callout)
+      .font(.system(size: 12.5))
+      .foregroundStyle(Theme.textSecondary)
+      .padding(14)
       .frame(maxWidth: .infinity, alignment: .leading)
+      .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius))
+      .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.stroke))
+      .padding(.top, 10)
 
-      HStack(spacing: 12) {
+      HStack(spacing: 10) {
         Button {
           Support.open()
         } label: {
           Label("Buy Me a Coffee", systemImage: "cup.and.saucer.fill")
         }
+        .buttonStyle(PrimaryButtonStyle())
         .help("Tympan is free. If it is useful to you, you can support its development.")
         Button("Acknowledgements…") { showsAcknowledgements = true }
+          .buttonStyle(TileButtonStyle())
       }
+      .padding(.top, 8)
     }
-    .padding(28)
-    .frame(width: 420)
+    .padding(.horizontal, 28)
+    .padding(.bottom, 28)
+    .padding(.top, 34)
+    .frame(width: 440)
+    .themedWindow()
     .sheet(isPresented: $showsAcknowledgements) {
       VStack(spacing: 0) {
         ScrollView {
           Text(Self.acknowledgements)
             .font(.system(.caption, design: .monospaced))
+            .foregroundStyle(Theme.textSecondary)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
@@ -63,11 +80,13 @@ struct AboutView: View {
         HStack {
           Spacer()
           Button("Done") { showsAcknowledgements = false }
+            .buttonStyle(PrimaryButtonStyle())
             .keyboardShortcut(.defaultAction)
         }
         .padding(12)
       }
       .frame(width: 620, height: 480)
+      .background(Theme.background)
     }
   }
 }

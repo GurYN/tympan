@@ -55,7 +55,10 @@ that touches the app.
 
 ## Application audio (F3)
 
-- [ ] "Transcribe an Application…" lists the running applications and "Entire system".
+- [ ] "Transcribe an Application…" in the menu and "Record an Application" in the main window
+      list "Entire system" and the running applications.
+- [ ] An application that is playing sound moves under "Playing sound now" within two seconds,
+      and back under the others when it stops. A browser playing a video is found too.
 - [ ] Screen & System Audio Recording refused: the window explains how to allow it. Granted:
       the recording starts (after a restart of Tympan if macOS asks for one).
 - [ ] Start closes the window and shows the pill at the bottom of the screen, with the name,

@@ -90,3 +90,38 @@ import Testing
     #expect(ApplicationAudioCapture.samples(from: created) == nil)
   }
 }
+
+@Suite struct AudioProcessesTests {
+  private let processes = [
+    AudioProcess(processID: 10, bundleID: "com.example.player", isPlaying: true),
+    AudioProcess(processID: 20, bundleID: "com.example.browser.helper", isPlaying: true),
+    AudioProcess(processID: 30, bundleID: "com.example.quiet", isPlaying: false),
+    AudioProcess(processID: 40, bundleID: "", isPlaying: true),
+  ]
+
+  private func isPlaying(_ processID: Int32, _ bundleID: String?) -> Bool {
+    AudioProcesses.isPlaying(processID: processID, bundleID: bundleID, among: processes)
+  }
+
+  @Test func findsAnApplicationThatPlaysItself() {
+    #expect(isPlaying(10, "com.example.player"))
+    #expect(isPlaying(40, nil))
+  }
+
+  @Test func findsABrowserThroughItsHelper() {
+    #expect(isPlaying(21, "com.example.browser"))
+    // A neighbour whose identifier only starts with the same letters is not a helper.
+    #expect(!isPlaying(22, "com.example.brow"))
+  }
+
+  @Test func leavesOutWhatIsSilent() {
+    #expect(!isPlaying(30, "com.example.quiet"))
+    #expect(!isPlaying(50, "com.example.other"))
+    #expect(!isPlaying(51, nil))
+  }
+
+  @Test func readsTheProcessesOfThisMac() {
+    // Whatever is running, the call answers and every process has an identifier.
+    #expect(AudioProcesses.all().allSatisfy { $0.processID > 0 })
+  }
+}

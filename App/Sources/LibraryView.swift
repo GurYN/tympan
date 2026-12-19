@@ -17,6 +17,7 @@ struct LibraryView: View {
   @State private var isDropTargeted = false
   @State private var isConfirmingDeleteAll = false
   @State private var notice: String?
+  @State private var didCopy = false
 
   private var files: FileTranscriptionCenter { model.files }
   private var history: HistoryCenter { model.history }
@@ -32,56 +33,31 @@ struct LibraryView: View {
   }
 
   var body: some View {
-    @Bindable var files = model.files
-    NavigationSplitView {
-      List(selection: $files.selection) {
-        if !files.jobs.isEmpty {
-          Section("Queue") {
-            ForEach(files.jobs) { job in
-              JobRow(job: job)
-                .tag(LibraryItem.job(job.id))
-                .contextMenu {
-                  Button(job.isFinished ? "Remove" : "Cancel") {
-                    if job.isFinished { files.remove(job.id) } else { files.cancel(job.id) }
-                  }
-                }
-            }
-          }
-        }
-        Section(files.jobs.isEmpty ? "" : "History") {
-          ForEach(summaries) { summary in
-            SummaryRow(summary: summary)
-              .tag(LibraryItem.entry(summary.id))
-              .contextMenu {
-                Button("Delete", role: .destructive) { history.delete(id: summary.id) }
-              }
-          }
-        }
+    HStack(spacing: 0) {
+      sidebar
+        .frame(width: 310)
+        .background(Theme.sidebar)
+      Rectangle().fill(Theme.stroke).frame(width: 1)
+      VStack(spacing: 0) {
+        detailBar
+        detail
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
-      .searchable(text: $query, placement: .sidebar, prompt: "Search the history")
-      .navigationSplitViewColumnWidth(min: 250, ideal: 310, max: 440)
-      .overlay {
-        if summaries.isEmpty && files.jobs.isEmpty { emptyList }
-      }
-      .safeAreaInset(edge: .bottom) {
-        if let notice {
-          Text(notice)
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .padding(8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.bar)
-        }
-      }
-    } detail: {
-      detail
+      .background(Theme.background)
     }
-    .frame(minWidth: 800, minHeight: 480)
+    .ignoresSafeArea()
+    .foregroundStyle(Theme.text)
+    .tint(Theme.accent)
+    .background(ThemedWindow())
+    .preferredColorScheme(.dark)
+    .frame(minWidth: 820, minHeight: 500)
     .overlay {
       if isDropTargeted {
-        RoundedRectangle(cornerRadius: 10)
-          .strokeBorder(.tint, lineWidth: 3)
-          .padding(4)
+        RoundedRectangle(cornerRadius: 12)
+          .strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
+          .background(Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+          .padding(6)
+          .ignoresSafeArea()
           .allowsHitTesting(false)
       }
     }
@@ -91,7 +67,6 @@ struct LibraryView: View {
     } isTargeted: {
       isDropTargeted = $0
     }
-    .toolbar { toolbar }
     .confirmationDialog("Delete the whole history?", isPresented: $isConfirmingDeleteAll) {
       Button("Delete All", role: .destructive) { history.deleteAll() }
     } message: {
@@ -109,6 +84,182 @@ struct LibraryView: View {
       // Deleted, or purged by the retention.
       if entry == nil { files.selection = nil }
     }
+  }
+
+  // MARK: Left column
+
+  /// Everything the list shows, in order: the queue, then the history.
+  private var items: [LibraryItem] {
+    files.jobs.map { .job($0.id) } + summaries.map { .entry($0.id) }
+  }
+
+  private func moveSelection(by step: Int) {
+    let items = items
+    guard !items.isEmpty else { return }
+    let current = files.selection.flatMap { items.firstIndex(of: $0) }
+    let next =
+      current.map { min(max($0 + step, 0), items.count - 1) } ?? (step > 0 ? 0 : items.count - 1)
+    files.selection = items[next]
+  }
+
+  private var sidebar: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      // The window buttons sit above the name.
+      HStack(spacing: 8) {
+        Image(nsImage: NSApp.applicationIconImage)
+          .resizable()
+          .frame(width: 22, height: 22)
+        Text("Tympan")
+          .font(.system(size: 15, weight: .bold))
+        Spacer()
+      }
+      .padding(.top, 44)
+      .padding(.horizontal, 16)
+
+      HStack(spacing: 7) {
+        Image(systemName: "magnifyingglass")
+          .font(.system(size: 12, weight: .medium))
+          .foregroundStyle(Theme.textTertiary)
+        TextField(
+          "Search the history", text: $query,
+          prompt: Text("Search the history").foregroundStyle(Theme.textTertiary)
+        )
+        .textFieldStyle(.plain)
+        .font(.system(size: 13))
+        if !query.isEmpty {
+          Button {
+            query = ""
+          } label: {
+            Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.textTertiary)
+          }
+          .buttonStyle(.plain)
+          .help("Clear the search")
+        }
+      }
+      .padding(.horizontal, 10)
+      .frame(height: 32)
+      .background(Color.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
+      .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.stroke))
+      .padding(.horizontal, 14)
+      .padding(.top, 14)
+
+      Button {
+        add(FilePanels.chooseAudioFiles())
+      } label: {
+        Label("Transcribe Files", systemImage: "plus")
+          .frame(maxWidth: .infinity)
+      }
+      .buttonStyle(PrimaryButtonStyle())
+      .help("Choose audio or video files to transcribe")
+      .padding(.horizontal, 14)
+      .padding(.top, 10)
+
+      recordButton
+        .padding(.horizontal, 14)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
+
+      ScrollViewReader { proxy in
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 4) {
+            if !files.jobs.isEmpty {
+              sectionTitle("Queue")
+              ForEach(files.jobs) { job in
+                row(.job(job.id)) { JobRow(job: job) }
+                  .contextMenu {
+                    Button(job.isFinished ? "Remove" : "Cancel") {
+                      if job.isFinished { files.remove(job.id) } else { files.cancel(job.id) }
+                    }
+                  }
+              }
+            }
+            if !summaries.isEmpty {
+              sectionTitle("History")
+              ForEach(summaries) { summary in
+                row(.entry(summary.id)) { SummaryRow(summary: summary) }
+                  .contextMenu {
+                    Button("Delete", role: .destructive) { history.delete(id: summary.id) }
+                  }
+              }
+            }
+          }
+          .padding(.horizontal, 10)
+          .padding(.bottom, 12)
+        }
+        .onChange(of: files.selection) { _, selection in
+          if let selection { withAnimation { proxy.scrollTo(selection) } }
+        }
+      }
+      .overlay {
+        if summaries.isEmpty && files.jobs.isEmpty { emptyList }
+      }
+      .focusable()
+      .focusEffectDisabled()
+      .onKeyPress(.downArrow) {
+        moveSelection(by: 1)
+        return .handled
+      }
+      .onKeyPress(.upArrow) {
+        moveSelection(by: -1)
+        return .handled
+      }
+      .onKeyPress(.delete) {
+        deleteSelection()
+        return .handled
+      }
+
+      if let notice {
+        Text(notice)
+          .font(.system(size: 12))
+          .foregroundStyle(Theme.textSecondary)
+          .padding(10)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .background(Theme.surface)
+      }
+    }
+  }
+
+  /// Starts the recording of an application, or stops the one that is running (F3).
+  @ViewBuilder private var recordButton: some View {
+    let capture = model.capture
+    if capture.isActive {
+      Button {
+        Task { await capture.stop() }
+      } label: {
+        Label("Stop Recording \(capture.target?.name ?? "")", systemImage: "stop.fill")
+          .lineLimit(1)
+          .frame(maxWidth: .infinity)
+      }
+      .buttonStyle(TileButtonStyle(tint: Theme.danger))
+      .disabled(capture.state != .recording)
+      .help("Stop recording and transcribe")
+    } else {
+      Button {
+        model.openWindow(WindowID.capture)
+        WindowPresenter.bringForward()
+      } label: {
+        Label("Record an Application", systemImage: "record.circle")
+          .frame(maxWidth: .infinity)
+      }
+      .buttonStyle(TileButtonStyle())
+      .help("Record and transcribe the sound of another application")
+    }
+  }
+
+  private func sectionTitle(_ title: String) -> some View {
+    Text(title.uppercased())
+      .font(.system(size: 10.5, weight: .semibold))
+      .kerning(0.8)
+      .foregroundStyle(Theme.textTertiary)
+      .padding(.horizontal, 8)
+      .padding(.top, 12)
+      .padding(.bottom, 2)
+  }
+
+  private func row(_ item: LibraryItem, @ViewBuilder content: () -> some View) -> some View {
+    SelectableRow(isSelected: files.selection == item, content: content)
+      .onTapGesture { files.selection = item }
+      .id(item)
   }
 
   // MARK: Actions
@@ -143,20 +294,19 @@ struct LibraryView: View {
     }
   }
 
-  @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-    ToolbarItemGroup {
+  /// The actions on the transcript shown, at the top of the right column.
+  private var detailBar: some View {
+    HStack(spacing: 8) {
+      Spacer()
       Button {
-        add(FilePanels.chooseAudioFiles())
+        if let shown = shownTranscript {
+          Clipboard.copy(shown.transcript.text)
+          flashCopied()
+        }
       } label: {
-        Label("Transcribe Files", systemImage: "plus")
+        Label(didCopy ? "Copied" : "Copy", systemImage: didCopy ? "checkmark" : "doc.on.doc")
       }
-      .help("Choose audio or video files to transcribe")
-
-      Button {
-        if let shown = shownTranscript { Clipboard.copy(shown.transcript.text) }
-      } label: {
-        Label("Copy", systemImage: "doc.on.doc")
-      }
+      .buttonStyle(TileButtonStyle(tint: didCopy ? Theme.accent : Theme.text))
       .disabled(shownTranscript == nil)
       .help("Copy the whole transcript")
 
@@ -166,8 +316,9 @@ struct LibraryView: View {
       Button(role: .destructive) {
         deleteSelection()
       } label: {
-        Label("Delete", systemImage: "trash")
+        Image(systemName: "trash")
       }
+      .buttonStyle(TileButtonStyle(tint: Theme.danger))
       .disabled(files.selection == nil)
       .help("Delete this transcription, or take this file out of the queue")
 
@@ -175,27 +326,43 @@ struct LibraryView: View {
         Button("Delete All History…", role: .destructive) { isConfirmingDeleteAll = true }
           .disabled(summaries.isEmpty && query.isEmpty)
       } label: {
-        Label("More", systemImage: "ellipsis.circle")
+        Image(systemName: "ellipsis")
+          .frame(width: 30, height: 30)
+          .contentShape(Rectangle())
       }
+      .menuStyle(.borderlessButton)
+      .menuIndicator(.hidden)
+      .fixedSize()
+      .tint(Theme.textSecondary)
+      .help("More")
+    }
+    .padding(.horizontal, 16)
+    .frame(height: 52)
+  }
+
+  private func flashCopied() {
+    didCopy = true
+    Task {
+      try? await Task.sleep(for: .seconds(1.2))
+      didCopy = false
     }
   }
 
-  // MARK: Left column
-
   @ViewBuilder private var emptyList: some View {
     if !query.isEmpty {
-      ContentUnavailableView.search(text: query)
+      EmptyState(
+        symbol: "magnifyingglass", title: "No results", message: "Nothing matches \"\(query)\".")
     } else if let error = history.lastError {
-      ContentUnavailableView(
-        "History unavailable", systemImage: "exclamationmark.triangle", description: Text(error))
+      EmptyState(
+        symbol: "exclamationmark.triangle", title: "History unavailable", message: error)
     } else if model.settings.historyRetention == .none {
-      ContentUnavailableView(
-        "History is off", systemImage: "clock.badge.xmark",
-        description: Text("Nothing is kept. Change this in Settings › History."))
+      EmptyState(
+        symbol: "clock.badge.xmark", title: "History is off",
+        message: "Nothing is kept. Change this in Settings › History.")
     } else {
-      ContentUnavailableView(
-        "No transcriptions yet", systemImage: "clock",
-        description: Text("Dictations and transcribed files appear here."))
+      EmptyState(
+        symbol: "clock", title: "No transcriptions yet",
+        message: "Dictations and transcribed files appear here.")
     }
   }
 
@@ -205,33 +372,74 @@ struct LibraryView: View {
     if let entry {
       transcript(
         entry.transcript, title: Self.title(source: entry.source, name: entry.sourceName),
-        subtitle: "\(entry.date.formatted(date: .abbreviated, time: .shortened)) · "
-          + "\(Formatting.clock(entry.duration)) of audio")
+        source: entry.source,
+        chips: [
+          (entry.date.formatted(date: .abbreviated, time: .shortened), "calendar"),
+          (Formatting.clock(entry.duration), "waveform"),
+        ])
     } else if let job = files.selectedJob {
       jobDetail(job)
     } else {
-      ContentUnavailableView {
-        Label("Drop audio or video files here", systemImage: "waveform.badge.plus")
-      } description: {
-        Text(
-          "Tympan reads \(Self.formats). Several files are transcribed one after the other, "
-            + "then join the history on the left.")
-      } actions: {
-        Button("Choose Files…") { add(FilePanels.chooseAudioFiles()) }
-      }
+      dropZone
     }
   }
 
-  private func transcript(_ transcript: Transcript, title: String, subtitle: String) -> some View {
+  /// Shown when nothing is selected: where files are dropped.
+  private var dropZone: some View {
+    VStack(spacing: 14) {
+      Image(systemName: "waveform.badge.plus")
+        .font(.system(size: 30, weight: .medium))
+        .foregroundStyle(.white)
+        .frame(width: 72, height: 72)
+        .background(Theme.gradient, in: Circle())
+        .shadow(color: Theme.accentDeep.opacity(0.5), radius: 18, y: 8)
+      Text("Drop audio or video files here")
+        .font(.system(size: 20, weight: .bold))
+      Text(
+        "Tympan reads \(Self.formats). Several files are transcribed one after the other, "
+          + "then join the history on the left."
+      )
+      .font(.system(size: 13))
+      .foregroundStyle(Theme.textSecondary)
+      .multilineTextAlignment(.center)
+      .frame(maxWidth: 380)
+      Button("Choose Files…") { add(FilePanels.chooseAudioFiles()) }
+        .buttonStyle(PrimaryButtonStyle())
+        .padding(.top, 4)
+    }
+    .padding(36)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(
+      RoundedRectangle(cornerRadius: 18)
+        .strokeBorder(Color.white.opacity(0.1), style: StrokeStyle(lineWidth: 1.5, dash: [7, 6]))
+    )
+    .padding(.horizontal, 28)
+    .padding(.bottom, 28)
+  }
+
+  private func transcript(
+    _ transcript: Transcript, title: String, source: HistorySource?,
+    chips: [(text: String, symbol: String)]
+  ) -> some View {
     VStack(alignment: .leading, spacing: 0) {
-      VStack(alignment: .leading, spacing: 4) {
-        Text(title).font(.headline)
-        Text(subtitle)
-          .font(.callout)
-          .foregroundStyle(.secondary)
+      VStack(alignment: .leading, spacing: 10) {
+        Text(title)
+          .font(.system(size: 22, weight: .bold))
+          .lineLimit(2)
+        HStack(spacing: 6) {
+          if let source {
+            Chip(
+              text: SourceStyle.label(source), symbol: SourceStyle.symbol(source),
+              tint: SourceStyle.tint(source))
+          }
+          ForEach(chips, id: \.text) { chip in
+            Chip(text: chip.text, symbol: chip.symbol)
+          }
+        }
       }
-      .padding(12)
-      Divider()
+      .padding(.horizontal, 28)
+      .padding(.bottom, 16)
+      Rectangle().fill(Theme.stroke).frame(height: 1)
       SegmentList(transcript: transcript)
     }
   }
@@ -239,38 +447,45 @@ struct LibraryView: View {
   @ViewBuilder private func jobDetail(_ job: FileJob) -> some View {
     switch job.state {
     case .waiting:
-      ContentUnavailableView(
-        "Waiting", systemImage: "clock",
-        description: Text("\(job.name) starts when the files before it are done."))
+      EmptyState(
+        symbol: "clock", title: "Waiting",
+        message: "\(job.name) starts when the files before it are done.")
     case .running(let progress):
-      VStack(spacing: 14) {
-        Text(job.name).font(.headline)
-        ProgressView(value: progress.fraction)
-          .frame(maxWidth: 360)
+      VStack(spacing: 16) {
+        SymbolBadge(symbol: "waveform", tint: Theme.accent, size: 52)
+        Text(job.name)
+          .font(.system(size: 18, weight: .bold))
+          .lineLimit(1)
+          .truncationMode(.middle)
+        GradientProgress(fraction: progress.fraction)
+          .frame(maxWidth: 380)
         Text(Self.progressLine(progress))
-          .font(.callout.monospacedDigit())
-          .foregroundStyle(.secondary)
+          .font(.system(size: 13).monospacedDigit())
+          .foregroundStyle(Theme.textSecondary)
         Button("Cancel") { files.cancel(job.id) }
+          .buttonStyle(TileButtonStyle())
       }
-      .padding()
+      .padding(36)
     case .done(let result):
       if result.text.isEmpty {
-        ContentUnavailableView(
-          "No speech found", systemImage: "waveform.slash",
-          description: Text("\(job.name) contains nothing Tympan could transcribe."))
+        EmptyState(
+          symbol: "waveform.slash", title: "No speech found",
+          message: "\(job.name) contains nothing Tympan could transcribe.")
       } else {
         transcript(
-          result, title: job.name,
-          subtitle: "\(Formatting.clock(job.duration)) of audio · not kept in the history")
+          result, title: job.name, source: nil,
+          chips: [
+            (Formatting.clock(job.duration), "waveform"),
+            ("Not kept in the history", "clock.badge.xmark"),
+          ])
       }
     case .failed(let message):
-      ContentUnavailableView(
-        "Cannot transcribe this file", systemImage: "exclamationmark.triangle",
-        description: Text(message))
+      EmptyState(
+        symbol: "exclamationmark.triangle", title: "Cannot transcribe this file",
+        message: message, tint: Theme.danger)
     case .cancelled:
-      ContentUnavailableView(
-        "Cancelled", systemImage: "xmark.circle",
-        description: Text("\(job.name) was not transcribed."))
+      EmptyState(
+        symbol: "xmark.circle", title: "Cancelled", message: "\(job.name) was not transcribed.")
     }
   }
 
@@ -290,39 +505,64 @@ struct LibraryView: View {
   }
 }
 
+/// How each kind of transcription is shown.
+enum SourceStyle {
+  static func symbol(_ source: HistorySource) -> String {
+    switch source {
+    case .dictation: "mic.fill"
+    case .file: "doc.fill"
+    case .application: "macwindow"
+    }
+  }
+
+  static func tint(_ source: HistorySource) -> Color {
+    switch source {
+    case .dictation: Theme.accent
+    case .file: Color(red: 0.36, green: 0.66, blue: 1)
+    case .application: Color(red: 0.24, green: 0.84, blue: 0.69)
+    }
+  }
+
+  static func label(_ source: HistorySource) -> String {
+    switch source {
+    case .dictation: "Dictation"
+    case .file: "File"
+    case .application: "Application"
+    }
+  }
+}
+
 /// A file in the queue.
 private struct JobRow: View {
   let job: FileJob
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 3) {
-      HStack(spacing: 6) {
-        Image(systemName: "doc")
-          .foregroundStyle(.secondary)
+    HStack(alignment: .top, spacing: 10) {
+      SymbolBadge(symbol: "doc.fill", tint: SourceStyle.tint(.file))
+      VStack(alignment: .leading, spacing: 5) {
         Text(job.name)
-          .fontWeight(.medium)
+          .font(.system(size: 13, weight: .semibold))
           .lineLimit(1)
           .truncationMode(.middle)
-      }
-      Group {
-        switch job.state {
-        case .waiting:
-          Text("Waiting")
-        case .running(let progress):
-          ProgressView(value: progress.fraction)
-          Text(LibraryView.progressLine(progress)).monospacedDigit()
-        case .done:
-          Text("Done · \(Formatting.clock(job.duration)) · not kept")
-        case .failed:
-          Text("Failed").foregroundStyle(.red)
-        case .cancelled:
-          Text("Cancelled")
+        Group {
+          switch job.state {
+          case .waiting:
+            Text("Waiting")
+          case .running(let progress):
+            GradientProgress(fraction: progress.fraction)
+            Text(LibraryView.progressLine(progress)).monospacedDigit()
+          case .done:
+            Text("Done · \(Formatting.clock(job.duration)) · not kept")
+          case .failed:
+            Text("Failed").foregroundStyle(Theme.danger)
+          case .cancelled:
+            Text("Cancelled")
+          }
         }
+        .font(.system(size: 12))
+        .foregroundStyle(Theme.textSecondary)
       }
-      .font(.callout)
-      .foregroundStyle(.secondary)
     }
-    .padding(.vertical, 2)
   }
 }
 
@@ -331,32 +571,26 @@ private struct SummaryRow: View {
   let summary: HistorySummary
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 3) {
-      HStack(spacing: 6) {
-        Image(systemName: symbol)
-          .foregroundStyle(.secondary)
-        Text(LibraryView.title(source: summary.source, name: summary.sourceName))
-          .fontWeight(.medium)
-          .lineLimit(1)
-          .truncationMode(.middle)
-        Spacer(minLength: 4)
-        Text(summary.date.formatted(.relative(presentation: .named)))
-          .font(.caption)
-          .foregroundStyle(.secondary)
+    HStack(alignment: .top, spacing: 10) {
+      SymbolBadge(
+        symbol: SourceStyle.symbol(summary.source), tint: SourceStyle.tint(summary.source))
+      VStack(alignment: .leading, spacing: 3) {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+          Text(LibraryView.title(source: summary.source, name: summary.sourceName))
+            .font(.system(size: 13, weight: .semibold))
+            .lineLimit(1)
+            .truncationMode(.middle)
+          Spacer(minLength: 4)
+          Text(summary.date.formatted(.relative(presentation: .named)))
+            .font(.system(size: 11))
+            .foregroundStyle(Theme.textTertiary)
+            .lineLimit(1)
+        }
+        Text(summary.preview)
+          .font(.system(size: 12))
+          .foregroundStyle(Theme.textSecondary)
+          .lineLimit(2)
       }
-      Text(summary.preview)
-        .font(.callout)
-        .foregroundStyle(.secondary)
-        .lineLimit(2)
-    }
-    .padding(.vertical, 2)
-  }
-
-  private var symbol: String {
-    switch summary.source {
-    case .dictation: "mic"
-    case .file: "doc"
-    case .application: "macwindow"
     }
   }
 }

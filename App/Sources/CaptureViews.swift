@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import TympanAudio
 
 /// The window that starts a recording: choose an application, or the entire system (F3.1).
 struct CapturePickerView: View {
@@ -19,61 +20,120 @@ struct CapturePickerView: View {
         picker
       }
     }
-    .frame(minWidth: 380, minHeight: 360)
+    .frame(minWidth: 400, minHeight: 440)
+    .themedWindow()
+  }
+
+  private var playing: [CaptureSession.Target] { targets.filter(\.isPlaying) }
+  private var others: [CaptureSession.Target] {
+    targets.filter { !$0.isPlaying && $0.processID != nil }
   }
 
   private var picker: some View {
     VStack(alignment: .leading, spacing: 0) {
-      Text("Choose what to transcribe")
-        .font(.headline)
-        .padding(12)
-      List(targets, selection: Binding(get: { choice }, set: { choice = $0 ?? choice })) {
-        target in
-        HStack(spacing: 8) {
-          icon(for: target)
-            .frame(width: 20, height: 20)
-          Text(target.name)
+      Text("Record an application")
+        .font(.system(size: 20, weight: .bold))
+        .padding(.horizontal, 20)
+        .padding(.top, 38)
+      Text("Choose what to listen to. Only sound is recorded, never the image.")
+        .font(.system(size: 12.5))
+        .foregroundStyle(Theme.textSecondary)
+        .padding(.horizontal, 20)
+        .padding(.top, 4)
+        .padding(.bottom, 10)
+
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 4) {
+          row(.system)
+          if !playing.isEmpty {
+            sectionTitle("Playing sound now")
+            ForEach(playing) { row($0) }
+          }
+          if !others.isEmpty {
+            sectionTitle(playing.isEmpty ? "Applications" : "Other applications")
+            ForEach(others) { row($0) }
+          }
         }
-        .tag(target.id)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
       }
-      .listStyle(.inset)
-      if case .failed(let message) = session.state {
-        Text(message)
-          .font(.callout)
-          .foregroundStyle(.red)
-          .padding([.horizontal, .top], 12)
-      }
-      HStack {
-        Text(
-          session.isActive
-            ? "A recording is running. Stop it from the pill at the bottom of the screen."
-            : "Only sound is recorded, never the image. Stop when you want: the text goes to "
-              + "the history."
-        )
-        .font(.callout)
-        .foregroundStyle(.secondary)
+
+      Rectangle().fill(Theme.stroke).frame(height: 1)
+      HStack(spacing: 12) {
+        Group {
+          if case .failed(let message) = session.state {
+            Text(message).foregroundStyle(Theme.danger)
+          } else if session.isActive {
+            Text("A recording is running. Stop it from the pill at the bottom of the screen.")
+          } else {
+            Text("Stop when you want: the text opens in the main window.")
+          }
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(Theme.textSecondary)
+        .fixedSize(horizontal: false, vertical: true)
         Spacer()
-        Button("Start") {
+        Button {
           guard let target = targets.first(where: { $0.id == choice }) else { return }
           Task {
             if await session.start(target) { dismissWindow(id: WindowID.capture) }
           }
+        } label: {
+          Label("Start", systemImage: "record.circle")
         }
+        .buttonStyle(PrimaryButtonStyle())
         .keyboardShortcut(.defaultAction)
         .disabled(!model.models.canTranscribe || session.isActive)
       }
-      .padding(12)
+      .padding(.horizontal, 20)
+      .padding(.vertical, 14)
     }
     .task {
-      // The list follows applications as they open and quit.
+      // The list follows applications as they open, quit, and start or stop playing.
       while !Task.isCancelled {
         targets = CaptureSession.availableTargets()
         if !targets.contains(where: { $0.id == choice }) {
           choice = CaptureSession.Target.system.id
         }
-        try? await Task.sleep(for: .seconds(2))
+        try? await Task.sleep(for: .seconds(1.5))
       }
     }
+  }
+
+  private func sectionTitle(_ title: String) -> some View {
+    Text(title.uppercased())
+      .font(.system(size: 10.5, weight: .semibold))
+      .kerning(0.8)
+      .foregroundStyle(Theme.textTertiary)
+      .padding(.horizontal, 8)
+      .padding(.top, 12)
+      .padding(.bottom, 2)
+  }
+
+  private func row(_ target: CaptureSession.Target) -> some View {
+    SelectableRow(isSelected: choice == target.id) {
+      HStack(spacing: 10) {
+        icon(for: target)
+          .frame(width: 26, height: 26)
+        VStack(alignment: .leading, spacing: 1) {
+          Text(target.name).font(.system(size: 13, weight: .semibold))
+          if target.processID == nil {
+            Text("Everything this Mac plays")
+              .font(.system(size: 11.5))
+              .foregroundStyle(Theme.textSecondary)
+          }
+        }
+        Spacer()
+        if target.isPlaying {
+          Image(systemName: "speaker.wave.2.fill")
+            .font(.system(size: 11))
+            .foregroundStyle(Theme.accent)
+            .symbolEffect(.variableColor.iterative)
+            .help("Playing sound now")
+        }
+      }
+    }
+    .onTapGesture { choice = target.id }
   }
 
   @ViewBuilder private func icon(for target: CaptureSession.Target) -> some View {
@@ -82,20 +142,24 @@ struct CapturePickerView: View {
     {
       Image(nsImage: image).resizable()
     } else {
-      Image(systemName: "speaker.wave.2")
-        .foregroundStyle(.secondary)
+      SymbolBadge(symbol: "speaker.wave.2.fill", tint: Theme.accent, size: 26)
     }
   }
 
   private var permission: some View {
-    ContentUnavailableView {
-      Label("Allow audio recording", systemImage: "lock.shield")
-    } description: {
+    VStack(spacing: 14) {
+      SymbolBadge(symbol: "lock.shield.fill", tint: Theme.accent, size: 56)
+      Text("Allow audio recording")
+        .font(.system(size: 20, weight: .bold))
       Text(
         "To hear another application, macOS asks for the \"Screen & System Audio Recording\" "
           + "permission. Tympan records sound only, never the image. After allowing it, quit "
-          + "and reopen Tympan.")
-    } actions: {
+          + "and reopen Tympan."
+      )
+      .font(.system(size: 13))
+      .foregroundStyle(Theme.textSecondary)
+      .multilineTextAlignment(.center)
+      .frame(maxWidth: 330)
       Button("Open System Settings…") {
         if let url = URL(
           string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
@@ -103,9 +167,13 @@ struct CapturePickerView: View {
           NSWorkspace.shared.open(url)
         }
       }
+      .buttonStyle(PrimaryButtonStyle())
       Button("Back") { session.reset() }
+        .buttonStyle(TileButtonStyle())
     }
-    .padding()
+    .padding(28)
+    .padding(.top, 20)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 }
 

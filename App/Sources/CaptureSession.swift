@@ -28,6 +28,8 @@ final class CaptureSession {
     /// Nil for the whole system.
     var processID: pid_t?
     var name: String
+    /// True while the application is sending sound to the speakers.
+    var isPlaying = false
 
     var id: String { processID.map(String.init) ?? "system" }
 
@@ -62,15 +64,21 @@ final class CaptureSession {
 
   var isActive: Bool { state == .starting || state == .recording || state == .finishing }
 
-  /// The running applications with a Dock icon, by name, after "Entire system" (F3.1).
-  /// Tympan itself is left out: its sound is never captured (F3.2).
+  /// The running applications with a Dock icon, by name, after "Entire system" (F3.1). Each
+  /// one says whether it is playing sound right now. Tympan itself is left out: its sound is
+  /// never captured (F3.2).
   static func availableTargets() -> [Target] {
     let own = ProcessInfo.processInfo.processIdentifier
+    let processes = AudioProcesses.all()
     let applications = NSWorkspace.shared.runningApplications
       .filter { $0.activationPolicy == .regular && $0.processIdentifier != own }
       .compactMap { application in
         application.localizedName.map {
-          Target(processID: application.processIdentifier, name: $0)
+          Target(
+            processID: application.processIdentifier, name: $0,
+            isPlaying: AudioProcesses.isPlaying(
+              processID: application.processIdentifier,
+              bundleID: application.bundleIdentifier, among: processes))
         }
       }
       .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }

@@ -78,7 +78,18 @@ struct ExportMenu: View {
       }
     } label: {
       Label("Export", systemImage: "square.and.arrow.up")
+        .font(.system(size: 12.5, weight: .medium))
+        .foregroundStyle(Theme.text)
     }
+    .menuStyle(.borderlessButton)
+    .menuIndicator(.hidden)
+    .fixedSize()
+    .tint(Theme.text)
+    .padding(.horizontal, 11)
+    .frame(height: 30)
+    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
+    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.stroke))
+    .opacity(transcript == nil ? 0.35 : 1)
     .disabled(transcript == nil)
     .help("Export the transcript")
   }
@@ -100,33 +111,22 @@ struct SegmentList: View {
   @State private var copied: Int?
 
   var body: some View {
-    List {
-      ForEach(segments.indices, id: \.self) { index in
-        let segment = segments[index]
-        Button {
-          Clipboard.copy(segment.text)
-          copied = index
-          Task {
-            try? await Task.sleep(for: .seconds(1.2))
-            if copied == index { copied = nil }
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: 2) {
+        ForEach(segments.indices, id: \.self) { index in
+          SegmentRow(segment: segments[index], isCopied: copied == index) {
+            Clipboard.copy(segments[index].text)
+            copied = index
+            Task {
+              try? await Task.sleep(for: .seconds(1.2))
+              if copied == index { copied = nil }
+            }
           }
-        } label: {
-          HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(copied == index ? "Copied" : Formatting.clock(segment.start))
-              .font(.callout.monospacedDigit())
-              .foregroundStyle(copied == index ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-              .frame(width: 58, alignment: .trailing)
-            Text(segment.text)
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .textSelection(.disabled)
-          }
-          .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .help("Click to copy this segment")
       }
+      .padding(.horizontal, 18)
+      .padding(.vertical, 14)
     }
-    .listStyle(.inset)
     .task(id: transcript) {
       segments = Self.segments(of: transcript)
       copied = nil
@@ -139,5 +139,38 @@ struct SegmentList: View {
       return [Segment(text: transcript.text, start: 0, end: 0)]
     }
     return segments
+  }
+}
+
+/// One timestamped segment; a click copies it.
+private struct SegmentRow: View {
+  let segment: Segment
+  let isCopied: Bool
+  let copy: () -> Void
+  @State private var isHovered = false
+
+  var body: some View {
+    Button(action: copy) {
+      HStack(alignment: .firstTextBaseline, spacing: 14) {
+        Text(isCopied ? "Copied" : Formatting.clock(segment.start))
+          .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+          .foregroundStyle(isCopied ? Theme.accent : Theme.textTertiary)
+          .frame(width: 50, alignment: .trailing)
+        Text(segment.text)
+          .font(.system(size: 14.5))
+          .lineSpacing(4)
+          .foregroundStyle(Theme.text)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      .padding(.horizontal, 10)
+      .padding(.vertical, 8)
+      .background(
+        isHovered ? Color.white.opacity(0.05) : .clear, in: RoundedRectangle(cornerRadius: 8)
+      )
+      .contentShape(RoundedRectangle(cornerRadius: 8))
+    }
+    .buttonStyle(.plain)
+    .onHover { isHovered = $0 }
+    .help("Click to copy this segment")
   }
 }
