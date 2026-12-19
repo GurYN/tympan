@@ -40,19 +40,13 @@ struct EngineOptions: ParsableArguments {
   @Option(help: "Compute units: ne (Neural Engine), cpu, gpu or all.")
   var compute: ComputeOption = .ne
 
-  @Flag(
-    name: .customLong("preload-all"),
-    help: "Loads every model window before transcribing (slow the first time).")
-  var preloadAll = false
-
   func load() async throws -> PhononEngine {
     try await PhononEngine.load(
       modelDirectory: ModelLocation.resolve(explicit: modelDir),
-      computeUnits: compute.units,
-      preloadAllWindows: preloadAll
+      computeUnits: compute.units
     ) { phase in
       if phase == .compiling {
-        log("Preparing the model for this Mac, one to three minutes; this happens once.")
+        log("Preparing the model for this Mac, a minute or two; this happens once.")
       }
     }
   }

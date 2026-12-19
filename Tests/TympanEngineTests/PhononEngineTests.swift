@@ -100,7 +100,8 @@ struct PhononEngineTests {
     #expect(info.name.contains("Phonon-2.5"))
     #expect(info.languages.count == 25)
     #expect(info.languages.contains("fr") && info.languages.contains("en"))
-    #expect(info.maxChunkSeconds == 30)
+    #expect(info.maxChunkSeconds == 14.5)
+    #expect(try await Self.shared.get().readyWindows == [15])
   }
 
   /// Fermion Research's check clip: the text must match word for word.
@@ -149,6 +150,43 @@ struct PhononEngineTests {
     let starts = transcript.words.map(\.start)
     #expect(starts == starts.sorted())
     #expect((transcript.words.last?.end ?? 0) <= Double(samples.count) / engineSampleRate)
+  }
+
+  /// A long dictation must not wait for another encoder window to be prepared: every chunk
+  /// fits the one window that is loaded. 45 s once took 90 s for that reason.
+  @Test func longUtteranceIsTranscribedWithoutWaiting() async throws {
+    let clip = try await AudioFileDecoder.decode(try fixture("librispeech-1089-134686-0000.flac"))
+    let pause = [Float](repeating: 0, count: Int(0.7 * engineSampleRate))
+    let samples = (0..<4).flatMap { _ in clip + pause }
+    let engine = try await Self.shared.get()
+
+    let started = ContinuousClock.now
+    let transcript = try await ChunkedTranscriber(engine: engine).transcribe(samples)
+    let elapsed = started.duration(to: .now)
+
+    #expect(Double(samples.count) / engineSampleRate > 40)
+    #expect(transcript.words.count > 100)
+    #expect(elapsed < .seconds(5))
+  }
+
+  /// With every window loading in the background, a long utterance is transcribed at once with
+  /// the windows that are ready, whatever the state of the others.
+  @Test func backgroundWindowsNeverDelayTranscription() async throws {
+    let directory = try #require(EngineTestModel.directory)
+    let engine = try await PhononEngine.load(modelDirectory: directory, windows: .allInBackground)
+    let clip = try await AudioFileDecoder.decode(try fixture("librispeech-1089-134686-0000.flac"))
+    let pause = [Float](repeating: 0, count: Int(0.7 * engineSampleRate))
+    let samples = (0..<4).flatMap { _ in clip + pause }
+
+    #expect(engine.windows == [5, 10, 15, 35])
+    #expect(engine.readyWindows.contains(15))
+    let limit = engine.info.maxChunkSeconds
+    #expect(limit == 14.5 || limit == 30)
+
+    let started = ContinuousClock.now
+    let transcript = try await ChunkedTranscriber(engine: engine).transcribe(samples)
+    #expect(started.duration(to: .now) < .seconds(5))
+    #expect(transcript.words.count > 100)
   }
 
   @Test func silenceGivesNoText() async throws {

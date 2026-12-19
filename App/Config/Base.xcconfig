@@ -1,0 +1,26 @@
+// Build settings of Tympan.app. The Xcode project is generated from project.yml by XcodeGen.
+
+PRODUCT_NAME = Tympan
+PRODUCT_BUNDLE_IDENTIFIER = com.vincidev.tympan
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+SWIFT_VERSION = 6.0
+MACOSX_DEPLOYMENT_TARGET = 15.0
+ARCHS = arm64
+
+GENERATE_INFOPLIST_FILE = YES
+ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
+INFOPLIST_KEY_LSUIElement = YES
+INFOPLIST_KEY_CFBundleDisplayName = Tympan
+INFOPLIST_KEY_LSApplicationCategoryType = public.app-category.productivity
+INFOPLIST_KEY_NSHumanReadableCopyright = MIT License
+INFOPLIST_KEY_NSMicrophoneUsageDescription = Tympan listens to the microphone while you dictate and turns your speech into text on this Mac. No audio leaves the machine.
+
+ENABLE_HARDENED_RUNTIME = YES
+// Signed to run locally by default. Local.xcconfig, which is not versioned, can set a team so
+// that macOS keeps the Microphone and Accessibility permissions from one build to the next.
+CODE_SIGN_STYLE = Automatic
+CODE_SIGN_IDENTITY = -
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"

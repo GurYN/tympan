@@ -4,3 +4,7 @@ DerivedData/
 *.xcodeproj
 xcuserdata/
 .DS_Store
+
+# Local signing settings and the generated Xcode project
+App/Config/Local.xcconfig
+App/Tympan.entitlements

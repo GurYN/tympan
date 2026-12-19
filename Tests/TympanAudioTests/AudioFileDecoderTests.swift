@@ -64,3 +64,41 @@ import Testing
     #expect(abs(total - 48_000) < 200)
   }
 }
+
+@Suite struct ResamplerTests {
+  private func sine(rate: Double, seconds: Double) -> [Float] {
+    (0..<Int(rate * seconds)).map { 0.5 * sin(2 * .pi * 440 * Float($0) / Float(rate)) }
+  }
+
+  @Test func resamples48kTo16k() throws {
+    let output = try Resampler.resample(sine(rate: 48_000, seconds: 2), from: 48_000)
+
+    #expect(abs(output.count - 32_000) < 200)
+    let peak = output.map(abs).max() ?? 0
+    #expect(peak > 0.45 && peak < 0.55)
+  }
+
+  @Test func leavesMatchingRateUntouched() throws {
+    let input = sine(rate: 16_000, seconds: 1)
+    #expect(try Resampler.resample(input, from: 16_000) == input)
+    #expect(try Resampler.resample([], from: 44_100).isEmpty)
+  }
+
+  @Test func rejectsInvalidRate() {
+    #expect(throws: ResamplingError.self) { try Resampler.resample([0, 0.1], from: 0) }
+  }
+
+  @Test func listsInputDevicesWithUniqueIdentifiers() {
+    let devices = AudioDevices.inputDevices()
+    #expect(Set(devices.map(\.uid)).count == devices.count)
+    #expect(devices.allSatisfy { !$0.name.isEmpty && !$0.uid.isEmpty })
+  }
+
+  @Test func levelFollowsADecibelScale() {
+    #expect(MicrophoneCapture.level(rootMeanSquare: 0) == 0)
+    #expect(MicrophoneCapture.level(rootMeanSquare: 0.001) == 0)
+    #expect(MicrophoneCapture.level(rootMeanSquare: 1) == 1)
+    // -30 dB is the middle of the scale.
+    #expect(abs(MicrophoneCapture.level(rootMeanSquare: 0.0316) - 0.5) < 0.01)
+  }
+}
