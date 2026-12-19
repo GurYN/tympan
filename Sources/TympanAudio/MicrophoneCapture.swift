@@ -56,7 +56,7 @@ public final class MicrophoneCapture: @unchecked Sendable {
   public var level: Float { lock.withLock { lastLevel } }
 
   /// Maps a root mean square amplitude to 0...1 on a decibel scale, -50 dB to -10 dB.
-  static func level(rootMeanSquare: Float) -> Float {
+  public static func level(rootMeanSquare: Float) -> Float {
     guard rootMeanSquare > 0 else { return 0 }
     let decibels = 20 * log10(rootMeanSquare)
     return min(max((decibels + 50) / 40, 0), 1)

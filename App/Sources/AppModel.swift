@@ -43,6 +43,7 @@ final class AppModel {
   let models: ModelManager
   let history: HistoryCenter
   let files: FileTranscriptionCenter
+  let capture: CaptureSession
   /// Opens one of the app's windows; set by the menu bar label, the only view alive from launch.
   @ObservationIgnored var openWindow: (String) -> Void = { _ in }
 
@@ -54,6 +55,7 @@ final class AppModel {
   @ObservationIgnored private let microphone = MicrophoneCapture()
   @ObservationIgnored private let speakers = SpeakerMute()
   @ObservationIgnored private lazy var overlay = DictationOverlay(model: self)
+  @ObservationIgnored private lazy var capturePill = CapturePill(model: self)
   @ObservationIgnored private var levelTask: Task<Void, Never>?
   @ObservationIgnored private let log = Logger(
     subsystem: "com.vincidev.tympan", category: "dictation")
@@ -69,12 +71,45 @@ final class AppModel {
     self.models = models
     self.history = history
     files = FileTranscriptionCenter(models: models, history: history, queue: queue)
+    capture = CaptureSession(models: models, history: history, queue: queue)
     registerShortcuts()
+    capture.onFinished = { [weak self] name, duration, transcript, entry in
+      self?.showCapture(name: name, duration: duration, transcript: transcript, entry: entry)
+    }
+    watchCapture()
+  }
+
+  /// Shows the recording pill for as long as a capture is active.
+  private func watchCapture() {
+    withObservationTracking {
+      if capture.isActive { capturePill.show() } else { capturePill.hide() }
+    } onChange: { [weak self] in
+      Task { @MainActor in self?.watchCapture() }
+    }
+  }
+
+  /// Opens the main window on the transcript of the recording that just ended.
+  private func showCapture(name: String, duration: Double, transcript: Transcript, entry: Int64?) {
+    if let entry {
+      showInHistory(entry)
+    } else {
+      // The history is off: the transcript is shown for this session only.
+      files.addFinished(name: name, duration: duration, transcript: transcript)
+      openWindow(WindowID.library)
+      WindowPresenter.bringForward()
+    }
   }
 
   var setup: Setup { models.setup }
   var engineSummary: EngineSummary? { models.summary }
   var setupStarted: Date? { models.setupStarted }
+
+  /// Opens the main window on this history entry.
+  func showInHistory(_ entry: Int64) {
+    files.selection = .entry(entry)
+    openWindow(WindowID.library)
+    WindowPresenter.bringForward()
+  }
 
   /// Opens the file window and queues these files (F2.2).
   func transcribeFiles(_ urls: [URL]) {
@@ -89,7 +124,9 @@ final class AppModel {
   var needsOnboarding: Bool { !settings.onboardingCompleted || setup == .missingModel }
 
   /// True while dictating or transcribing: the model cannot be changed then.
-  var isWorking: Bool { status == .listening || status == .transcribing || files.isRunning }
+  var isWorking: Bool {
+    status == .listening || status == .transcribing || files.isRunning || capture.isActive
+  }
 
   var canToggleDictation: Bool {
     models.canTranscribe && status != .transcribing
@@ -99,7 +136,8 @@ final class AppModel {
     switch status {
     case .idle:
       // A file being transcribed shows as "transcribing" too (F4.3).
-      files.isRunning ? .transcribing : models.canTranscribe ? .idle : .preparing
+      files.isRunning || capture.isActive
+        ? .transcribing : models.canTranscribe ? .idle : .preparing
     case .listening: .listening
     case .transcribing: .transcribing
     case .error: .error

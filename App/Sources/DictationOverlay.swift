@@ -62,7 +62,10 @@ final class DictationOverlay {
     let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
     guard let area = screen?.visibleFrame else { return }
     panel.setFrameOrigin(
-      NSPoint(x: area.midX - OverlayView.size.width / 2, y: area.minY + 56))
+      // Above the recording pill when an application is being recorded.
+      NSPoint(
+        x: area.midX - OverlayView.size.width / 2,
+        y: area.minY + (model.capture.isActive ? 112 : 56)))
   }
 }
 

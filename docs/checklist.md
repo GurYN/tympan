@@ -28,6 +28,7 @@ that touches the app.
 - [ ] Microphone refused: dictation is off and the menu explains how to allow it.
 - [ ] Accessibility granted: the text is pasted at the cursor.
 - [ ] Accessibility refused: the text is copied instead, and Settings says so.
+- [ ] Screen & System Audio Recording is asked on the first capture, not at launch.
 
 ## Microphone
 
@@ -51,6 +52,27 @@ that touches the app.
 - [ ] An unsupported file is skipped with a message; a damaged file shows an error and the queue
       goes on.
 - [ ] A dictation made while a file is being transcribed is inserted without waiting for the file.
+
+## Application audio (F3)
+
+- [ ] "Transcribe an Application…" lists the running applications and "Entire system".
+- [ ] Screen & System Audio Recording refused: the window explains how to allow it. Granted:
+      the recording starts (after a restart of Tympan if macOS asks for one).
+- [ ] Start closes the window and shows the pill at the bottom of the screen, with the name,
+      the elapsed time and a level meter that follows the sound. The pill can be dragged.
+- [ ] Stop, from the pill or from the menu, opens the main window on the transcript a moment
+      later, whatever the length of the recording.
+- [ ] The transcript of a video played in a browser reads as continuous text, with no full
+      stop in the middle of sentences, and can be exported.
+- [ ] With one application chosen, the sound of another one is not transcribed.
+- [ ] Tympan's own start and stop sounds never appear in the transcript.
+- [ ] A dictation made during a recording is inserted at once, its pill shows above the
+      recording pill, and the recording goes on.
+- [ ] With "Mute the speakers while dictating", a dictation made during a recording does not
+      leave a hole in the recorded transcript.
+- [ ] With the history off, the transcript still opens in the main window after Stop.
+- [ ] Putting the Mac to sleep during a recording, then waking it, ends or resumes the session
+      without a crash.
 
 ## History (F5)
 

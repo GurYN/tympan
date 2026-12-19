@@ -37,6 +37,16 @@ struct TympanApp: App {
     // Opening a file with Tympan must not open this window: the app delegate handles it.
     .handlesExternalEvents(matching: [])
 
+    Window("Transcribe an Application", id: WindowID.capture) {
+      CapturePickerView(model: model)
+        .presentedInFront()
+    }
+    .defaultSize(width: 420, height: 460)
+    .defaultLaunchBehavior(.suppressed)
+    .restorationBehavior(.disabled)
+    // Opening a file with Tympan must not open this window: the app delegate handles it.
+    .handlesExternalEvents(matching: [])
+
     Window("About Tympan", id: WindowID.about) {
       AboutView()
         .presentedInFront()
@@ -67,6 +77,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 enum WindowID {
   static let onboarding = "onboarding"
   static let about = "about"
+  /// The window that starts a recording of application audio.
+  static let capture = "capture"
   /// The main window: file queue and history.
   static let library = "library"
 }
@@ -121,8 +133,16 @@ struct MenuContent: View {
       openWindow(id: WindowID.library)
       WindowPresenter.bringForward()
     }
-    Button("Transcribe an Application…") {}
-      .disabled(true)
+    if model.capture.isActive {
+      Button("Stop Transcribing \(model.capture.target?.name ?? "the Application")") {
+        Task { await model.capture.stop() }
+      }
+    } else {
+      Button("Transcribe an Application…") {
+        openWindow(id: WindowID.capture)
+        WindowPresenter.bringForward()
+      }
+    }
     Button("History") {
       openWindow(id: WindowID.library)
       WindowPresenter.bringForward()

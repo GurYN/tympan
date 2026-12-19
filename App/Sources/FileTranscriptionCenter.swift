@@ -82,6 +82,16 @@ final class FileTranscriptionCenter {
     return urls.count - accepted.count
   }
 
+  /// Shows a transcript that could not go to the history (it is off) as a finished item of
+  /// the queue, for the time of the session.
+  func addFinished(name: String, duration: Double, transcript: Transcript) {
+    var job = FileJob(url: URL(fileURLWithPath: "/" + name))
+    job.state = .done(transcript)
+    job.duration = duration
+    jobs.append(job)
+    selection = .job(job.id)
+  }
+
   /// Stops a running file or takes a waiting one out of the queue (F2.3).
   func cancel(_ id: FileJob.ID) {
     if running?.id == id {

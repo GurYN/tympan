@@ -5,8 +5,8 @@ the Phonon-2.5 model running on the Apple Neural Engine. No audio or text leaves
 network is only used to download the model.
 
 The menu bar app dictates into any application with a global shortcut, transcribes audio and
-video files, and keeps a searchable history. The command-line tool transcribes files too.
-Application audio capture is not built yet.
+video files, transcribes the sound of another application, and keeps a searchable history.
+The command-line tool transcribes files too.
 
 ## Requirements
 
@@ -42,9 +42,9 @@ Option-Space, speak, release: the text is pasted at the cursor of the active app
 cancels. The shortcut, the mode (hold, or press to start and stop), the microphone and the insertion
 mode are in Settings.
 
-macOS asks for two permissions, each the first time it is needed: Microphone for dictation, and
-Accessibility to paste the text. Without Accessibility, Tympan copies the text and leaves the
-pasting to you.
+macOS asks for permissions, each the first time it is needed: Microphone for dictation,
+Accessibility to paste the text, and Screen & System Audio Recording to listen to another
+application. Without Accessibility, Tympan copies the text and leaves the pasting to you.
 
 Tympan has one main window, opened by "Transcribe a File…" or "History": the files in progress
 and the history in one list, the chosen transcription on the right. Files can also be dropped on
@@ -55,6 +55,12 @@ SubRip, WebVTT or JSON.
 Every transcription goes to the history, a SQLite file in
 `~/Library/Application Support/Tympan/history.sqlite`, with full-text search. Settings chooses
 how long entries are kept, or turns the history off.
+
+"Transcribe an Application…" lets you choose a running application, or the entire system, and
+records its sound. A pill at the bottom of the screen shows the recording and carries a Stop
+button. The speech is transcribed while it is recorded; on Stop the transcript opens in the main
+window and joins the history. Only sound is recorded, never the image, and Tympan's own sound is
+left out.
 
 Settings also offers Phonon-2.5 English, an English-only model downloaded on demand, and can
 unload the model after a time without use.
@@ -100,7 +106,7 @@ TYMPAN_MODEL_DIR="$HOME/Library/Application Support/Tympan/models/Phonon-2.5-Cor
 | Module | Role |
 |---|---|
 | `TympanCore` | The `SpeechEngine` protocol, silence chunking, transcript assembly, exports, progress estimate and the priority queue. No UI, no model. |
-| `TympanAudio` | Audio sources: files and the microphone. Each delivers 16 kHz mono float PCM. |
+| `TympanAudio` | Audio sources: files, the microphone and application audio. Each delivers 16 kHz mono float PCM. |
 | `TympanEngine` | `PhononEngine`, built on the PhononCoreML package, the model catalog and the model download. |
 | `TympanHistory` | The transcription history: SQLite through GRDB, full-text search, retention. |
 | `tympan` | The command-line tool: `transcribe` and `bench`. |
