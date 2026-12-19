@@ -331,7 +331,8 @@ struct SettingsView: View {
             "The Neural Engine prepares each window of the model separately, about a minute and "
               + "a half each the first time. Tympan dictates as soon as the first one is ready and "
               + "cuts speech into pieces that fit the largest window ready, so a dictation never "
-              + "waits for a window that is still being prepared."
+              + "waits for a window that is still being prepared. Quitting Tympan while a window "
+              + "is being prepared makes that window start over at the next launch."
           )
           .frame(maxWidth: .infinity, alignment: .leading)
         }

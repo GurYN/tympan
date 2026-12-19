@@ -120,12 +120,23 @@ struct OnboardingView: View {
           .controlSize(.small)
         Text(message)
         Text(
-          "The Neural Engine prepares the model once for this Mac. It takes a minute or two."
+          "The Neural Engine prepares the model once for this Mac. It takes a minute or two. "
+            + "Keep Tympan open meanwhile: a preparation that is interrupted starts over."
         )
         .foregroundStyle(Theme.textSecondary)
+        .fixedSize(horizontal: false, vertical: true)
       case .ready, .unloaded:
         Label("The model is ready.", systemImage: "checkmark.circle.fill")
           .foregroundStyle(.green)
+        if model.models.isPreparingWindows {
+          Text(
+            "You can dictate now. The rest of the model is prepared in the background for a "
+              + "few more minutes: keep Tympan open until then, or that part starts over at the "
+              + "next launch."
+          )
+          .foregroundStyle(Theme.textSecondary)
+          .fixedSize(horizontal: false, vertical: true)
+        }
       case .failed(let message):
         Label(message, systemImage: "exclamationmark.triangle")
           .foregroundStyle(.red)

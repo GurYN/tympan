@@ -53,6 +53,11 @@ final class ModelManager {
     var maxChunkSeconds: Double
   }
 
+  /// Whether some encoder windows are still to be prepared, once the engine is loaded.
+  var isPreparingWindows: Bool {
+    summary?.windows.contains { $0.state != .ready } ?? false
+  }
+
   private(set) var setup: Setup {
     didSet {
       if setup != oldValue {
@@ -188,7 +193,12 @@ final class ModelManager {
     summary = nil
 
     let task = Task { [weak self] in
-      try await PhononEngine.load(modelDirectory: directory, windows: .allInBackground) {
+      // Preparations interrupted by an earlier quit left some 300 MB each behind.
+      if let identifier = Bundle.main.bundleIdentifier {
+        NeuralEngineCache.removeInterrupted(
+          in: NeuralEngineCache.directory(bundleIdentifier: identifier))
+      }
+      return try await PhononEngine.load(modelDirectory: directory, windows: .allInBackground) {
         phase in
         Task { @MainActor in self?.noteLoad(phase, generation: current) }
       }
