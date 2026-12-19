@@ -160,6 +160,7 @@ struct MenuContent: View {
       WindowPresenter.bringForward()
     }
 
+    Button("Buy Me a Coffee") { Support.open() }
     Divider()
 
     Button("Quit Tympan") {

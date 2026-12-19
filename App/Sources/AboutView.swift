@@ -38,7 +38,15 @@ struct AboutView: View {
       .font(.callout)
       .frame(maxWidth: .infinity, alignment: .leading)
 
-      Button("Acknowledgements…") { showsAcknowledgements = true }
+      HStack(spacing: 12) {
+        Button {
+          Support.open()
+        } label: {
+          Label("Buy Me a Coffee", systemImage: "cup.and.saucer.fill")
+        }
+        .help("Tympan is free. If it is useful to you, you can support its development.")
+        Button("Acknowledgements…") { showsAcknowledgements = true }
+      }
     }
     .padding(28)
     .frame(width: 420)
@@ -61,5 +69,15 @@ struct AboutView: View {
       }
       .frame(width: 620, height: 480)
     }
+  }
+}
+
+/// Where to support the development of Tympan.
+enum Support {
+  static let url = URL(string: "https://buymeacoffee.com/vincidev")
+
+  /// Opens the donation page in the browser.
+  @MainActor static func open() {
+    if let url { NSWorkspace.shared.open(url) }
   }
 }
