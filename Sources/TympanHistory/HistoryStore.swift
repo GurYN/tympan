@@ -61,12 +61,22 @@ public final class HistoryStore: Sendable {
   }
 
   /// Opens the history file, creating it and its folder if needed.
+  /// What was said is private: only the owner of the file may read it, not the other accounts
+  /// of the Mac.
+  private static func restrictAccess(to url: URL) {
+    for suffix in ["", "-wal", "-shm"] {
+      try? FileManager.default.setAttributes(
+        [.posixPermissions: 0o600], ofItemAtPath: url.path + suffix)
+    }
+  }
+
   public init(url: URL) throws(HistoryError) {
     do {
       try FileManager.default.createDirectory(
         at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
       database = try DatabaseQueue(path: url.path)
       try Self.migrator.migrate(database)
+      Self.restrictAccess(to: url)
     } catch {
       throw .cannotOpen(path: url.path, reason: String(describing: error))
     }

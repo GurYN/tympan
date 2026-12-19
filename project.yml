@@ -9,7 +9,7 @@ packages:
     path: .
   KeyboardShortcuts:
     url: https://github.com/sindresorhus/KeyboardShortcuts
-    from: 1.10.0
+    exactVersion: 1.17.0
 targets:
   Tympan:
     type: application

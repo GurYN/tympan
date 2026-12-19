@@ -36,6 +36,10 @@ enum TextInserter {
     let saved = snapshot(of: pasteboard)
     pasteboard.clearContents()
     pasteboard.setString(text, forType: .string)
+    // The text only passes through the pasteboard: clipboard managers that follow the
+    // nspasteboard.org convention do not keep it.
+    pasteboard.setData(
+      Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
     let written = pasteboard.changeCount
     postCommandV()
 

@@ -37,10 +37,10 @@ xcodebuild -project Tympan.xcodeproj -scheme Tympan -configuration Release \
 open .build/xcode/Build/Products/Release/Tympan.app
 ```
 
-Tympan lives in the menu bar. It has no Dock icon, except while one of its windows is open. Hold
-Option-Space, speak, release: the text is pasted at the cursor of the active application. Escape
-cancels. The shortcut, the mode (hold, or press to start and stop), the microphone and the insertion
-mode are in Settings.
+Tympan lives in the menu bar. By default it shows in the Dock only while one of its windows is
+open; Settings can make that always or never. Hold Option-Space, speak, release: the text is
+pasted at the cursor of the active application. Escape cancels. The shortcut, the mode (hold, or
+press to start and stop), the microphone and the insertion mode are in Settings.
 
 macOS asks for permissions, each the first time it is needed: Microphone for dictation,
 Accessibility to paste the text, and Screen & System Audio Recording to listen to another

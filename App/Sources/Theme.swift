@@ -182,6 +182,9 @@ struct SelectableRow<Content: View>: View {
       .contentShape(RoundedRectangle(cornerRadius: Theme.radius))
       .onHover { isHovered = $0 }
       .animation(.easeOut(duration: 0.12), value: isHovered)
+      // For VoiceOver the row is one button, selected or not.
+      .accessibilityElement(children: .combine)
+      .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
   }
 }
 

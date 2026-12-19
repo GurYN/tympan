@@ -31,6 +31,19 @@ import TympanCore
     #expect(try store.count() == 1)
   }
 
+  @Test func theFileIsReadableByItsOwnerOnly() throws {
+    let folder = FileManager.default.temporaryDirectory
+      .appendingPathComponent("tympan-history-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let url = folder.appendingPathComponent("history.sqlite")
+    let store = try HistoryStore(url: url)
+    try store.add(
+      source: .dictation, sourceName: "", duration: 1, transcript: transcript("Bonjour"))
+
+    let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+    #expect(attributes[.posixPermissions] as? Int == 0o600)
+  }
+
   @Test func listsNewestFirst() throws {
     let store = try HistoryStore()
     try store.add(date: day(0), source: .dictation, duration: 1, transcript: transcript("first"))
