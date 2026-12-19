@@ -34,6 +34,7 @@ enum DockPresence {
 
   static func start() {
     guard observers.isEmpty else { return }
+    update()
     let center = NotificationCenter.default
     for name in [
       NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification,
@@ -47,11 +48,17 @@ enum DockPresence {
     }
   }
 
-  private static func update() {
+  /// Applies the "Dock icon" setting to the windows open right now.
+  static func update() {
     let hasWindow = NSApp.windows.contains {
       $0.styleMask.contains(.titled) && !($0 is NSPanel) && ($0.isVisible || $0.isMiniaturized)
     }
-    let wanted: NSApplication.ActivationPolicy = hasWindow ? .regular : .accessory
+    let wanted: NSApplication.ActivationPolicy =
+      switch AppModel.shared.settings.dockIcon {
+      case .always: .regular
+      case .never: .accessory
+      case .whenWindowOpen: hasWindow ? .regular : .accessory
+      }
     if NSApp.activationPolicy() != wanted { NSApp.setActivationPolicy(wanted) }
   }
 }

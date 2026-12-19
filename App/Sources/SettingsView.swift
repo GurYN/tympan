@@ -2,12 +2,14 @@ import KeyboardShortcuts
 import SwiftUI
 import TympanAudio
 import TympanEngine
+import TympanHistory
 
 /// Settings, one tab per subject (PRD, section 7).
 struct SettingsView: View {
   @Bindable var model: AppModel
   @State private var devices: [AudioInputDevice] = []
   @State private var isConfirmingDeleteAll = false
+  @State private var storage: (models: Int64?, history: Int64?) = (nil, nil)
 
   private enum Page: String, CaseIterable, Identifiable {
     case general = "General"
@@ -76,14 +78,124 @@ struct SettingsView: View {
 
   private var generalTab: some View {
     Form {
-      Section {
+      Section("Startup") {
         Toggle("Open Tympan at login", isOn: $model.settings.launchAtLogin)
         if let error = model.settings.launchAtLoginError {
           Text(error).foregroundStyle(.red)
         }
+        Picker("Show in the Dock", selection: $model.settings.dockIcon) {
+          ForEach(DockIcon.allCases) { Text($0.title).tag($0) }
+        }
+        .onChange(of: model.settings.dockIcon) { DockPresence.update() }
+      }
+
+      Section {
+        permissionRow(
+          "Microphone", detail: "To dictate", isGranted: model.microphoneAuthorized
+        ) {
+          if MicrophoneCapture.authorization == .notDetermined {
+            Task {
+              _ = await MicrophoneCapture.requestAccess()
+              model.refreshPermissions()
+            }
+          } else {
+            Self.openPrivacySettings("Privacy_Microphone")
+          }
+        }
+        permissionRow(
+          "Accessibility", detail: "To paste the text at the cursor",
+          isGranted: model.isAccessibilityGranted
+        ) {
+          TextInserter.requestAccessibility()
+          TextInserter.openAccessibilitySettings()
+        }
+        permissionRow(
+          "Screen & System Audio Recording", detail: "To record another application",
+          isGranted: model.isScreenRecordingGranted
+        ) {
+          ApplicationAudioCapture.requestPermission()
+          Self.openPrivacySettings("Privacy_ScreenCapture")
+        }
+      } header: {
+        Text("Permissions")
+      } footer: {
+        Text(
+          "macOS asks for each one the first time it is needed. Tympan works without the "
+            + "ones you do not use."
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+      }
+
+      Section("Storage") {
+        LabeledContent("Speech models", value: Self.bytes(storage.models))
+        LabeledContent("History", value: Self.bytes(storage.history))
+        LabeledContent("") {
+          Button("Show in Finder") {
+            NSWorkspace.shared.activateFileViewerSelecting([
+              ModelLocation.modelsDirectory.deletingLastPathComponent()
+            ])
+          }
+        }
+      }
+
+      Section {
+        LabeledContent("Welcome window") {
+          Button("Show Again") {
+            model.openWindow(WindowID.onboarding)
+            WindowPresenter.bringForward()
+          }
+        }
       }
     }
     .settingsPage()
+    .task(id: model.history.revision) {
+      storage = await Self.measureStorage()
+    }
+  }
+
+  private func permissionRow(
+    _ title: String, detail: String, isGranted: Bool, allow: @escaping () -> Void
+  ) -> some View {
+    LabeledContent {
+      if isGranted {
+        Label("Allowed", systemImage: "checkmark.circle.fill")
+          .foregroundStyle(.green)
+      } else {
+        Button("Allow…", action: allow)
+      }
+    } label: {
+      Text(title)
+      Text(detail).foregroundStyle(Theme.textSecondary)
+    }
+  }
+
+  private static func openPrivacySettings(_ pane: String) {
+    let address = "x-apple.systempreferences:com.apple.preference.security?\(pane)"
+    if let url = URL(string: address) { NSWorkspace.shared.open(url) }
+  }
+
+  private static func bytes(_ count: Int64?) -> String {
+    count.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "…"
+  }
+
+  /// The space the models and the history take on disk.
+  private static func measureStorage() async -> (models: Int64?, history: Int64?) {
+    await Task.detached(priority: .utility) {
+      let manager = FileManager.default
+      func size(of url: URL) -> Int64 {
+        Int64((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+      }
+      var models: Int64 = 0
+      if let files = manager.enumerator(
+        at: ModelLocation.modelsDirectory, includingPropertiesForKeys: [.fileSizeKey])
+      {
+        while let file = files.nextObject() as? URL { models += size(of: file) }
+      }
+      let history = ["", "-wal", "-shm"].reduce(Int64(0)) {
+        $0 + size(of: URL(fileURLWithPath: HistoryStore.defaultURL.path + $1))
+      }
+      return (models, history)
+    }.value
   }
 
   private var dictationTab: some View {

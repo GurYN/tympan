@@ -70,6 +70,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     DockPresence.start()
   }
 
+  /// A click on the Dock icon with no window open shows the main window.
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+    if !hasVisibleWindows {
+      AppModel.shared.openWindow(WindowID.library)
+      WindowPresenter.bringForward()
+    }
+    return true
+  }
+
   func applicationWillTerminate(_ notification: Notification) {
     AppModel.shared.restoreSpeakers()
   }

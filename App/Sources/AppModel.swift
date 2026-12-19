@@ -39,6 +39,7 @@ final class AppModel {
   private(set) var lastMeasurement: Measurement?
   private(set) var isAccessibilityGranted = TextInserter.isAccessibilityGranted
   private(set) var microphoneAuthorized = MicrophoneCapture.authorization == .authorized
+  private(set) var isScreenRecordingGranted = ApplicationAudioCapture.hasPermission
   var settings: AppSettings
   let models: ModelManager
   let history: HistoryCenter
@@ -173,6 +174,7 @@ final class AppModel {
   func refreshPermissions() {
     isAccessibilityGranted = TextInserter.isAccessibilityGranted
     microphoneAuthorized = MicrophoneCapture.authorization == .authorized
+    isScreenRecordingGranted = ApplicationAudioCapture.hasPermission
   }
 
   // MARK: Shortcuts

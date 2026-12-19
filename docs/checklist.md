@@ -105,6 +105,15 @@ that touches the app.
       last window closed, it is gone from both.
 - [ ] The app works with two displays, with the menu bar on either one.
 
+## General settings
+
+- [ ] Permissions shows the real state of Microphone, Accessibility and Screen & System Audio
+      Recording; "Allow…" on a refused one opens the right pane of System Settings.
+- [ ] "Show in the Dock": "Always" keeps the icon with no window open, and a click on it opens
+      the main window; "Never" removes it even with a window open.
+- [ ] Storage shows the size of the models and of the history; "Show in Finder" opens the folder.
+- [ ] "Show Again" opens the welcome window.
+
 ## First launch
 
 - [ ] With no model installed, the welcome window downloads it, shows the progress and prepares

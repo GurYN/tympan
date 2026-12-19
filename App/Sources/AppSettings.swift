@@ -41,7 +41,6 @@ enum InsertionMode: String, CaseIterable, Identifiable {
   }
 }
 
-/// User settings, stored in the standard macOS preferences (PRD, section 7).
 /// How long the history keeps a transcription (F5.3).
 enum HistoryRetention: String, CaseIterable, Identifiable {
   /// The history is off: nothing new is kept.
@@ -71,6 +70,24 @@ enum HistoryRetention: String, CaseIterable, Identifiable {
   }
 }
 
+/// When Tympan shows in the Dock and in the application switcher.
+enum DockIcon: String, CaseIterable, Identifiable {
+  case whenWindowOpen
+  case always
+  case never
+
+  var id: String { rawValue }
+
+  var title: String {
+    switch self {
+    case .whenWindowOpen: "When a window is open"
+    case .always: "Always"
+    case .never: "Never"
+    }
+  }
+}
+
+/// User settings, stored in the standard macOS preferences (PRD, section 7).
 @MainActor
 @Observable
 final class AppSettings {
@@ -86,6 +103,7 @@ final class AppSettings {
     static let historyKeepsDictations = "historyKeepsDictations"
     static let muteSpeakers = "muteSpeakers"
     static let onboardingCompleted = "onboardingCompleted"
+    static let dockIcon = "dockIcon"
   }
 
   @ObservationIgnored private let defaults: UserDefaults
@@ -129,6 +147,9 @@ final class AppSettings {
   var onboardingCompleted: Bool {
     didSet { defaults.set(onboardingCompleted, forKey: Key.onboardingCompleted) }
   }
+  var dockIcon: DockIcon {
+    didSet { defaults.set(dockIcon.rawValue, forKey: Key.dockIcon) }
+  }
   /// Set when the system refuses to change the login item.
   var launchAtLoginError: String?
 
@@ -152,6 +173,7 @@ final class AppSettings {
     historyKeepsDictations = defaults.bool(forKey: Key.historyKeepsDictations)
     muteSpeakers = defaults.bool(forKey: Key.muteSpeakers)
     onboardingCompleted = defaults.bool(forKey: Key.onboardingCompleted)
+    dockIcon = defaults.string(forKey: Key.dockIcon).flatMap(DockIcon.init) ?? .whenWindowOpen
   }
 
   var launchAtLogin: Bool {
