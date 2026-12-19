@@ -177,14 +177,24 @@ Research's checks.
 certificate in the keychain.
 
 ```bash
-scripts/release.sh                      # signed disk image in dist/
-scripts/release.sh --notarize PROFILE   # also notarized by Apple and stapled
+scripts/release.sh                                # signed disk image in dist/
+scripts/release.sh --notarize PROFILE             # also notarized by Apple and stapled
+scripts/release.sh --notarize PROFILE --publish   # also published as a GitHub release
 ```
 
 The first form sends nothing to Apple; the image opens on the Mac that built it, and Gatekeeper
-warns on any other. The second form sends the image to Apple's notary service, with a keychain
+warns on any other. `--notarize` sends the image to Apple's notary service, with a keychain
 profile made once with `xcrun notarytool store-credentials`. Only a notarized image installs
 without a warning.
+
+Every form leaves three files in `dist/`: `Tympan-<version>.dmg`, the same image as `Tympan.dmg`,
+the name the permanent download link expects, and `latest.json`, which tells the website the
+version, the build, the size and the checksum. `--site DIR` copies `latest.json` into the
+website's folder.
+
+`--publish` creates the release `v<version>` with `Tympan.dmg`. It asks for a clean working tree
+on the commit of `origin/main`, and refuses a version that already has a release: raise
+`MARKETING_VERSION` first.
 
 The version comes from `App/Config/Base.xcconfig`. The build number is the date and time of the
 commit being built, in UTC, such as `20261219.1604`.
