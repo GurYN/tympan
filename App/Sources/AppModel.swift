@@ -133,8 +133,16 @@ final class AppModel {
     models.canTranscribe && status != .transcribing
   }
 
+  static let modelNotReady = "The model is not ready yet."
+
+  /// The status as shown: "the model is not ready" stops being true by itself, when the model
+  /// becomes ready, and must not stay on the icon after that.
+  private var shownStatus: Status {
+    status == .error(Self.modelNotReady) && models.canTranscribe ? .idle : status
+  }
+
   var statusIcon: StatusIcon {
-    switch status {
+    switch shownStatus {
     case .idle:
       // A file being transcribed shows as "transcribing" too (F4.3).
       files.isRunning || capture.isActive
@@ -146,7 +154,7 @@ final class AppModel {
   }
 
   var statusDescription: String {
-    switch status {
+    switch shownStatus {
     case .idle:
       files.isRunning
         ? "Tympan, transcribing a file"
@@ -159,7 +167,7 @@ final class AppModel {
 
   /// A line shown at the top of the menu when something needs the user's attention.
   var menuNotice: String? {
-    if case .error(let message) = status { return message }
+    if case .error(let message) = shownStatus { return message }
     switch setup {
     case .missingModel: return "The model is not installed. Open the welcome window."
     case .downloading(let fraction): return "Downloading the model: \(Int(fraction * 100)) %"
@@ -211,7 +219,7 @@ final class AppModel {
   func beginDictation() {
     guard status != .listening, status != .transcribing else { return }
     guard models.canTranscribe else {
-      status = .error("The model is not ready yet.")
+      status = .error(Self.modelNotReady)
       return
     }
     // If the model was unloaded, it loads while the user speaks.
