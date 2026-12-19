@@ -67,11 +67,13 @@ public final class PhononEngine: SpeechEngine {
   /// The `manifest.json` fields Tympan uses.
   struct BundleManifest: Decodable {
     let name: String
+    let model: String?
     let functionsS: [Double]?
     let leadingPadS: Double?
 
     enum CodingKeys: String, CodingKey {
       case name
+      case model
       case functionsS = "functions_s"
       case leadingPadS = "leading_pad_s"
     }
@@ -88,6 +90,8 @@ public final class PhononEngine: SpeechEngine {
   public static let longestChunkSeconds: Double = 30
 
   public let name: String
+  /// ISO 639-1 codes of the languages the loaded model recognises.
+  public let languages: [String]
   public let modelDirectory: URL
   /// Time to load the primary window, first-run preparation included.
   public let loadSeconds: Double
@@ -99,10 +103,11 @@ public final class PhononEngine: SpeechEngine {
   private let queue: DispatchQueue
 
   private init(
-    name: String, modelDirectory: URL, loadSeconds: Double, windows: [Int],
+    name: String, languages: [String], modelDirectory: URL, loadSeconds: Double, windows: [Int],
     transcriber: TranscriberBox, leadingPadSeconds: Double, queue: DispatchQueue
   ) {
     self.name = name
+    self.languages = languages
     self.modelDirectory = modelDirectory
     self.loadSeconds = loadSeconds
     self.windows = windows
@@ -119,7 +124,7 @@ public final class PhononEngine: SpeechEngine {
   public var info: EngineInfo {
     let largest = readyWindows.last ?? Self.primaryWindowSeconds
     return EngineInfo(
-      name: name, languages: Self.phonon25Languages,
+      name: name, languages: languages,
       maxChunkSeconds: Self.chunkLimit(window: largest, leadingPad: leadingPadSeconds))
   }
 
@@ -195,7 +200,9 @@ public final class PhononEngine: SpeechEngine {
     progress?(.ready)
 
     return PhononEngine(
-      name: manifest.name, modelDirectory: modelDirectory,
+      name: manifest.name,
+      languages: manifest.model == "phonon-2.5-en" ? ["en"] : phonon25Languages,
+      modelDirectory: modelDirectory,
       loadSeconds: Date().timeIntervalSince(started), windows: loaded, transcriber: box,
       leadingPadSeconds: pad, queue: queue)
   }

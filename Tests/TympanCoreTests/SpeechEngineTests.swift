@@ -30,3 +30,23 @@ import Testing
     #expect(try JSONDecoder().decode(Transcript.self, from: data) == transcript)
   }
 }
+
+@Suite struct ProgressEstimateTests {
+  @Test func extrapolatesTheRemainingTime() {
+    let estimate = ProgressEstimate(processed: 900, total: 3600, elapsed: 4)
+    #expect(estimate.fraction == 0.25)
+    #expect(estimate.remainingSeconds == 12)
+  }
+
+  @Test func givesNoEstimateTooEarly() {
+    #expect(ProgressEstimate(processed: 0, total: 60, elapsed: 3).remainingSeconds == nil)
+    #expect(ProgressEstimate(processed: 10, total: 60, elapsed: 0.1).remainingSeconds == nil)
+    #expect(ProgressEstimate(processed: 10, total: 0, elapsed: 3).fraction == 0)
+  }
+
+  @Test func staysWithinBounds() {
+    let estimate = ProgressEstimate(processed: 70, total: 60, elapsed: 2)
+    #expect(estimate.fraction == 1)
+    #expect(estimate.remainingSeconds == 0)
+  }
+}

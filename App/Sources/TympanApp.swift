@@ -2,7 +2,8 @@ import SwiftUI
 
 @main
 struct TympanApp: App {
-  @State private var model = AppModel()
+  @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+  @State private var model = AppModel.shared
 
   var body: some Scene {
     MenuBarExtra {
@@ -23,6 +24,18 @@ struct TympanApp: App {
     .windowResizability(.contentSize)
     .defaultLaunchBehavior(.suppressed)
     .restorationBehavior(.disabled)
+    // Opening a file with Tympan must not open this window: the app delegate handles it.
+    .handlesExternalEvents(matching: [])
+
+    Window("Tympan", id: WindowID.library) {
+      LibraryView(model: model)
+        .presentedInFront()
+    }
+    .defaultSize(width: 920, height: 580)
+    .defaultLaunchBehavior(.suppressed)
+    .restorationBehavior(.disabled)
+    // Opening a file with Tympan must not open this window: the app delegate handles it.
+    .handlesExternalEvents(matching: [])
 
     Window("About Tympan", id: WindowID.about) {
       AboutView()
@@ -31,12 +44,31 @@ struct TympanApp: App {
     .windowResizability(.contentSize)
     .defaultLaunchBehavior(.suppressed)
     .restorationBehavior(.disabled)
+    // Opening a file with Tympan must not open this window: the app delegate handles it.
+    .handlesExternalEvents(matching: [])
+  }
+}
+
+/// Files opened with Tympan, from the Finder or with `open -a Tympan file.m4a`, join the queue.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    DockPresence.start()
+  }
+
+  func applicationWillTerminate(_ notification: Notification) {
+    AppModel.shared.restoreSpeakers()
+  }
+
+  func application(_ application: NSApplication, open urls: [URL]) {
+    AppModel.shared.transcribeFiles(urls.filter(\.isFileURL))
   }
 }
 
 enum WindowID {
   static let onboarding = "onboarding"
   static let about = "about"
+  /// The main window: file queue and history.
+  static let library = "library"
 }
 
 /// The menu bar icon: one symbol per state (F4.3).
@@ -49,6 +81,13 @@ struct MenuBarLabel: View {
       .accessibilityLabel(model.statusDescription)
       .task {
         // The label exists from launch, unlike the menu: the place to show the first-run window.
+        model.openWindow = { openWindow(id: $0) }
+        // Files passed at launch arrived before this view existed.
+        if !model.files.jobs.isEmpty {
+          openWindow(id: WindowID.library)
+          WindowPresenter.bringForward()
+        }
+        StatusItemDrop.install { model.transcribeFiles($0) }
         if model.needsOnboarding {
           openWindow(id: WindowID.onboarding)
         }
@@ -75,12 +114,19 @@ struct MenuContent: View {
 
     Divider()
 
-    Button("Transcribe a File…") {}
-      .disabled(true)
+    Button("Transcribe a File…") {
+      // With no file chosen the window still opens: files can be dropped on it.
+      let urls = FilePanels.chooseAudioFiles()
+      model.files.add(urls)
+      openWindow(id: WindowID.library)
+      WindowPresenter.bringForward()
+    }
     Button("Transcribe an Application…") {}
       .disabled(true)
-    Button("History") {}
-      .disabled(true)
+    Button("History") {
+      openWindow(id: WindowID.library)
+      WindowPresenter.bringForward()
+    }
 
     Divider()
 

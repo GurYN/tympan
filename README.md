@@ -4,9 +4,9 @@ Local speech-to-text for macOS, written in Swift. Tympan turns speech into text 
 the Phonon-2.5 model running on the Apple Neural Engine. No audio or text leaves the machine; the
 network is only used to download the model.
 
-The menu bar app dictates into any application with a global shortcut, and the command-line tool
-transcribes audio and video files. Transcribing files from the app, the history and application
-audio capture are not built yet.
+The menu bar app dictates into any application with a global shortcut, transcribes audio and
+video files, and keeps a searchable history. The command-line tool transcribes files too.
+Application audio capture is not built yet.
 
 ## Requirements
 
@@ -37,13 +37,27 @@ xcodebuild -project Tympan.xcodeproj -scheme Tympan -configuration Release \
 open .build/xcode/Build/Products/Release/Tympan.app
 ```
 
-Tympan lives in the menu bar and has no Dock icon. Hold Option-Space, speak, release: the text is
-pasted at the cursor of the active application. Escape cancels. The shortcut, the mode (hold, or
-press to start and stop), the microphone and the insertion mode are in Settings.
+Tympan lives in the menu bar. It has no Dock icon, except while one of its windows is open. Hold
+Option-Space, speak, release: the text is pasted at the cursor of the active application. Escape
+cancels. The shortcut, the mode (hold, or press to start and stop), the microphone and the insertion
+mode are in Settings.
 
 macOS asks for two permissions, each the first time it is needed: Microphone for dictation, and
 Accessibility to paste the text. Without Accessibility, Tympan copies the text and leaves the
 pasting to you.
+
+Tympan has one main window, opened by "Transcribe a File…" or "History": the files in progress
+and the history in one list, the chosen transcription on the right. Files can also be dropped on
+that window or on the menu bar icon, or opened with Tympan from the Finder. They are transcribed
+one after the other, with a progress bar, and the result can be copied or exported as text,
+SubRip, WebVTT or JSON.
+
+Every transcription goes to the history, a SQLite file in
+`~/Library/Application Support/Tympan/history.sqlite`, with full-text search. Settings chooses
+how long entries are kept, or turns the history off.
+
+Settings also offers Phonon-2.5 English, an English-only model downloaded on demand, and can
+unload the model after a time without use.
 
 The Xcode project is generated from `project.yml` and is not versioned: change `project.yml`, never
 the project. By default the app is signed to run locally, and macOS then forgets its permissions
@@ -85,11 +99,12 @@ TYMPAN_MODEL_DIR="$HOME/Library/Application Support/Tympan/models/Phonon-2.5-Cor
 
 | Module | Role |
 |---|---|
-| `TympanCore` | The `SpeechEngine` protocol, silence chunking, transcript assembly, exports and the priority queue. No UI, no model. |
+| `TympanCore` | The `SpeechEngine` protocol, silence chunking, transcript assembly, exports, progress estimate and the priority queue. No UI, no model. |
 | `TympanAudio` | Audio sources: files and the microphone. Each delivers 16 kHz mono float PCM. |
-| `TympanEngine` | `PhononEngine`, built on the PhononCoreML package, and the model download. |
+| `TympanEngine` | `PhononEngine`, built on the PhononCoreML package, the model catalog and the model download. |
+| `TympanHistory` | The transcription history: SQLite through GRDB, full-text search, retention. |
 | `tympan` | The command-line tool: `transcribe` and `bench`. |
-| `App/` | Tympan.app: menu bar icon, global shortcut, windows, settings, text insertion. |
+| `App/` | Tympan.app: menu bar icon, global shortcut, windows, settings, text insertion, file queue. |
 
 Conventions:
 

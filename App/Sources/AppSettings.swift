@@ -2,6 +2,7 @@ import Foundation
 import KeyboardShortcuts
 import Observation
 import ServiceManagement
+import TympanEngine
 
 extension KeyboardShortcuts.Name {
   /// The global dictation shortcut (F1.1). Default: Option-Space.
@@ -41,6 +42,35 @@ enum InsertionMode: String, CaseIterable, Identifiable {
 }
 
 /// User settings, stored in the standard macOS preferences (PRD, section 7).
+/// How long the history keeps a transcription (F5.3).
+enum HistoryRetention: String, CaseIterable, Identifiable {
+  /// The history is off: nothing new is kept.
+  case none
+  case week
+  case month
+  case unlimited
+
+  var id: String { rawValue }
+
+  var title: String {
+    switch self {
+    case .none: "Keep nothing"
+    case .week: "7 days"
+    case .month: "30 days"
+    case .unlimited: "Forever"
+    }
+  }
+
+  /// Entries older than this many days are removed; nil when nothing expires.
+  var days: Int? {
+    switch self {
+    case .week: 7
+    case .month: 30
+    case .none, .unlimited: nil
+    }
+  }
+}
+
 @MainActor
 @Observable
 final class AppSettings {
@@ -50,6 +80,11 @@ final class AppSettings {
     static let microphoneUID = "microphoneUID"
     static let soundsEnabled = "soundsEnabled"
     static let overlayEnabled = "overlayEnabled"
+    static let modelChoice = "modelChoice"
+    static let unloadAfterMinutes = "unloadAfterMinutes"
+    static let historyRetention = "historyRetention"
+    static let historyKeepsDictations = "historyKeepsDictations"
+    static let muteSpeakers = "muteSpeakers"
     static let onboardingCompleted = "onboardingCompleted"
   }
 
@@ -72,6 +107,25 @@ final class AppSettings {
   var overlayEnabled: Bool {
     didSet { defaults.set(overlayEnabled, forKey: Key.overlayEnabled) }
   }
+  var modelChoice: ModelChoice {
+    didSet { defaults.set(modelChoice.rawValue, forKey: Key.modelChoice) }
+  }
+  /// Minutes without use before the model is released; 0 keeps it loaded (F6.3).
+  var unloadAfterMinutes: Int {
+    didSet { defaults.set(unloadAfterMinutes, forKey: Key.unloadAfterMinutes) }
+  }
+  var historyRetention: HistoryRetention {
+    didSet { defaults.set(historyRetention.rawValue, forKey: Key.historyRetention) }
+  }
+  /// Whether dictations go to the history, like transcribed files.
+  var historyKeepsDictations: Bool {
+    didSet { defaults.set(historyKeepsDictations, forKey: Key.historyKeepsDictations) }
+  }
+  /// Silences the Mac's output while dictating, so the microphone does not pick up a video or
+  /// music playing aloud.
+  var muteSpeakers: Bool {
+    didSet { defaults.set(muteSpeakers, forKey: Key.muteSpeakers) }
+  }
   var onboardingCompleted: Bool {
     didSet { defaults.set(onboardingCompleted, forKey: Key.onboardingCompleted) }
   }
@@ -80,7 +134,9 @@ final class AppSettings {
 
   init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
-    defaults.register(defaults: [Key.soundsEnabled: true, Key.overlayEnabled: true])
+    defaults.register(defaults: [
+      Key.soundsEnabled: true, Key.overlayEnabled: true, Key.historyKeepsDictations: true,
+    ])
     dictationMode =
       defaults.string(forKey: Key.dictationMode).flatMap(DictationMode.init) ?? .hold
     insertionMode =
@@ -88,6 +144,13 @@ final class AppSettings {
     microphoneUID = defaults.string(forKey: Key.microphoneUID) ?? ""
     soundsEnabled = defaults.bool(forKey: Key.soundsEnabled)
     overlayEnabled = defaults.bool(forKey: Key.overlayEnabled)
+    modelChoice =
+      defaults.string(forKey: Key.modelChoice).flatMap(ModelChoice.init) ?? .multilingual
+    unloadAfterMinutes = max(0, defaults.integer(forKey: Key.unloadAfterMinutes))
+    historyRetention =
+      defaults.string(forKey: Key.historyRetention).flatMap(HistoryRetention.init) ?? .month
+    historyKeepsDictations = defaults.bool(forKey: Key.historyKeepsDictations)
+    muteSpeakers = defaults.bool(forKey: Key.muteSpeakers)
     onboardingCompleted = defaults.bool(forKey: Key.onboardingCompleted)
   }
 

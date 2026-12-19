@@ -90,7 +90,7 @@ struct OnboardingView: View {
       case .missingModel:
         Text("The model is a 346 MB download, checked against its checksums.")
         Button("Download the Model") {
-          Task { await model.installModel() }
+          Task { await model.models.install() }
         }
       case .downloading(let fraction):
         ProgressView(value: fraction) {
@@ -104,14 +104,14 @@ struct OnboardingView: View {
           "The Neural Engine prepares the model once for this Mac. It takes a minute or two."
         )
         .foregroundStyle(.secondary)
-      case .ready:
+      case .ready, .unloaded:
         Label("The model is ready.", systemImage: "checkmark.circle.fill")
           .foregroundStyle(.green)
       case .failed(let message):
         Label(message, systemImage: "exclamationmark.triangle")
           .foregroundStyle(.red)
         Button("Try Again") {
-          Task { await model.installModel() }
+          Task { await model.models.install() }
         }
       }
     }

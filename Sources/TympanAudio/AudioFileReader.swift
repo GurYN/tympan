@@ -21,6 +21,14 @@ public enum AudioDecodingError: Error, Equatable, CustomStringConvertible {
 /// block by block: an hour of audio never sits in memory at once.
 public final class AudioFileReader: @unchecked Sendable {
   public static let sampleRate: Double = 16_000
+  /// File extensions Tympan accepts (F2.1).
+  public static let supportedExtensions: Set<String> = [
+    "wav", "mp3", "m4a", "aac", "flac", "aiff", "aif", "mp4", "mov",
+  ]
+
+  public static func isSupported(_ url: URL) -> Bool {
+    supportedExtensions.contains(url.pathExtension.lowercased())
+  }
 
   public let url: URL
   /// Duration reported by the file, in seconds.

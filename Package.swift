@@ -8,12 +8,14 @@ let package = Package(
     .library(name: "TympanCore", targets: ["TympanCore"]),
     .library(name: "TympanAudio", targets: ["TympanAudio"]),
     .library(name: "TympanEngine", targets: ["TympanEngine"]),
+    .library(name: "TympanHistory", targets: ["TympanHistory"]),
     .executable(name: "tympan", targets: ["tympan"]),
   ],
   dependencies: [
     // 1.1.2 loads the Phonon-2.5 folder; PhononEngine adds the manifest's leading pad.
     .package(url: "https://github.com/fermionresearch/phonon-coreml", exact: "1.1.2"),
     .package(url: "https://github.com/apple/swift-argument-parser", from: "1.8.2"),
+    .package(url: "https://github.com/groue/GRDB.swift", from: "7.12.1"),
   ],
   targets: [
     .target(name: "TympanCore"),
@@ -23,6 +25,13 @@ let package = Package(
       dependencies: [
         "TympanCore",
         .product(name: "PhononCoreML", package: "phonon-coreml"),
+      ]
+    ),
+    .target(
+      name: "TympanHistory",
+      dependencies: [
+        "TympanCore",
+        .product(name: "GRDB", package: "GRDB.swift"),
       ]
     ),
     .executableTarget(
@@ -36,6 +45,7 @@ let package = Package(
     ),
     .testTarget(name: "TympanCoreTests", dependencies: ["TympanCore"]),
     .testTarget(name: "TympanAudioTests", dependencies: ["TympanAudio"]),
+    .testTarget(name: "TympanHistoryTests", dependencies: ["TympanCore", "TympanHistory"]),
     .testTarget(
       name: "TympanEngineTests",
       dependencies: ["TympanCore", "TympanAudio", "TympanEngine"],

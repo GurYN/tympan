@@ -34,13 +34,50 @@ that touches the app.
 - [ ] Each input listed in Settings records when selected.
 - [ ] Unplugging the selected microphone falls back to the system input.
 - [ ] Changing the microphone while dictating does not crash the app.
+- [ ] With "Mute the speakers while dictating", a video playing aloud goes silent while
+      listening and comes back at the same volume afterwards, also after Escape; the start and
+      stop sounds are still heard; speakers already muted stay muted.
+
+## Files (F2)
+
+- [ ] "Transcribe a File…" opens the main window and transcribes the chosen files.
+- [ ] Files dropped on the main window join the queue.
+- [ ] Files dropped on the menu bar icon open the main window and join the queue.
+- [ ] A file opened with Tympan from the Finder joins the queue.
+- [ ] Several files are transcribed one after the other; the progress bar and the remaining time
+      move; Cancel stops the running file and the next one starts.
+- [ ] A click on a segment copies it; Copy takes the whole text; each export format opens in the
+      application meant for it.
+- [ ] An unsupported file is skipped with a message; a damaged file shows an error and the queue
+      goes on.
+- [ ] A dictation made while a file is being transcribed is inserted without waiting for the file.
+
+## History (F5)
+
+- [ ] "History" opens the same window. A file that finishes moves from the queue to the history.
+- [ ] Dictations and files appear in the history with their date, source and duration.
+- [ ] Search finds a word in the text or in the file name, whatever the case and accents.
+- [ ] Copy, export, Delete and Delete All work; Delete All asks first.
+- [ ] With "Keep nothing", new transcriptions are not stored.
+- [ ] With "Keep dictations" off, dictations are not stored and files still are.
+- [ ] Quitting Tympan in the middle of a transcription leaves the history and the settings
+      intact (N10).
+
+## Model (F6)
+
+- [ ] Choosing Phonon-2.5 English offers the download, shows its progress, then loads the model.
+- [ ] Switching back to Phonon-2.5 loads it again without a download.
+- [ ] With "Unload when unused" set, the status becomes "Unloaded" after that time, and the next
+      dictation or file works after a few seconds.
 
 ## Menu and windows (F4)
 
 - [ ] No Dock icon.
 - [ ] The menu shows: start or stop dictation, transcribe a file, transcribe an application,
       history, settings, about, quit.
-- [ ] Settings, About and the welcome window open in front of other applications.
+- [ ] Every window opens in front of other applications.
+- [ ] While a window is open, Tympan is in the Dock and in the Command-Tab switcher; with the
+      last window closed, it is gone from both.
 - [ ] The app works with two displays, with the menu bar on either one.
 
 ## First launch

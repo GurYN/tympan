@@ -10,6 +10,8 @@ import TympanEngine
 @MainActor
 @Observable
 final class AppModel {
+  static let shared = AppModel()
+
   enum Status: Equatable {
     case idle
     case listening
@@ -17,36 +19,9 @@ final class AppModel {
     case error(String)
   }
 
-  /// Where the model stands, from first launch to ready.
-  enum Setup: Equatable {
-    case missingModel
-    case downloading(Double)
-    case preparing(String)
-    case ready
-    case failed(String)
-  }
-
-  enum WindowState: Equatable {
-    case waiting
-    case preparing
-    case ready
-  }
-
-  /// One encoder window of the model and where the Neural Engine stands with it.
-  struct WindowStatus: Equatable, Identifiable {
-    var seconds: Int
-    var state: WindowState
-    var id: Int { seconds }
-  }
-
-  /// What the engine loaded, for the Model section of Settings.
-  struct EngineSummary: Equatable {
-    var name: String
-    var loadSeconds: Double
-    var windows: [WindowStatus]
-    /// The longest piece of speech sent to the engine at once, with the windows ready now.
-    var maxChunkSeconds: Double
-  }
+  typealias Setup = ModelManager.Setup
+  typealias WindowState = ModelManager.WindowState
+  typealias EngineSummary = ModelManager.EngineSummary
 
   /// What the last dictation cost, to check N1 by hand.
   struct Measurement: Equatable {
@@ -61,60 +36,70 @@ final class AppModel {
   /// The last microphone levels, 0 to 1, oldest first: what the on-screen indicator draws.
   private(set) var audioLevels = [Float](repeating: 0, count: AppModel.levelCount)
   static let levelCount = 14
-  private(set) var setup: Setup {
-    didSet {
-      if setup != oldValue {
-        log.info("Setup: \(String(describing: self.setup), privacy: .public)")
-      }
-    }
-  }
   private(set) var lastMeasurement: Measurement?
-  private(set) var engineSummary: EngineSummary?
-  /// When the current download or preparation started, to show the time elapsed.
-  private(set) var setupStarted: Date?
   private(set) var isAccessibilityGranted = TextInserter.isAccessibilityGranted
   private(set) var microphoneAuthorized = MicrophoneCapture.authorization == .authorized
-  var settings = AppSettings()
+  var settings: AppSettings
+  let models: ModelManager
+  let history: HistoryCenter
+  let files: FileTranscriptionCenter
+  /// Opens one of the app's windows; set by the menu bar label, the only view alive from launch.
+  @ObservationIgnored var openWindow: (String) -> Void = { _ in }
 
   /// While the first-run window shows its test field, dictated text goes there.
   var onboardingText = ""
   var isOnboardingTestActive = false
 
-  @ObservationIgnored private var engine: PhononEngine?
-  /// The window the Neural Engine is preparing in the background, if any.
-  @ObservationIgnored private var preparingWindow: Int?
   @ObservationIgnored private let queue = TranscriptionQueue()
   @ObservationIgnored private let microphone = MicrophoneCapture()
+  @ObservationIgnored private let speakers = SpeakerMute()
   @ObservationIgnored private lazy var overlay = DictationOverlay(model: self)
   @ObservationIgnored private var levelTask: Task<Void, Never>?
-  @ObservationIgnored private let modelDirectory = ModelLocation.resolve()
   @ObservationIgnored private let log = Logger(
     subsystem: "com.vincidev.tympan", category: "dictation")
 
   /// An utterance shorter than this is an accidental press.
   private static let minimumSpeechSeconds = 0.3
 
-  init() {
-    setup =
-      PhononEngine.isModelPresent(at: modelDirectory)
-      ? .preparing("Loading the model…") : .missingModel
+  private init() {
+    let settings = AppSettings()
+    let models = ModelManager(settings: settings)
+    let history = HistoryCenter(settings: settings)
+    self.settings = settings
+    self.models = models
+    self.history = history
+    files = FileTranscriptionCenter(models: models, history: history, queue: queue)
     registerShortcuts()
-    if setup != .missingModel {
-      Task { await prepareEngine() }
-    }
+  }
+
+  var setup: Setup { models.setup }
+  var engineSummary: EngineSummary? { models.summary }
+  var setupStarted: Date? { models.setupStarted }
+
+  /// Opens the file window and queues these files (F2.2).
+  func transcribeFiles(_ urls: [URL]) {
+    guard !urls.isEmpty else { return }
+    files.add(urls)
+    openWindow(WindowID.library)
+    WindowPresenter.bringForward()
   }
 
   // MARK: Derived state
 
   var needsOnboarding: Bool { !settings.onboardingCompleted || setup == .missingModel }
 
+  /// True while dictating or transcribing: the model cannot be changed then.
+  var isWorking: Bool { status == .listening || status == .transcribing || files.isRunning }
+
   var canToggleDictation: Bool {
-    setup == .ready && status != .transcribing
+    models.canTranscribe && status != .transcribing
   }
 
   var statusIcon: StatusIcon {
     switch status {
-    case .idle: setup == .ready ? .idle : .preparing
+    case .idle:
+      // A file being transcribed shows as "transcribing" too (F4.3).
+      files.isRunning ? .transcribing : models.canTranscribe ? .idle : .preparing
     case .listening: .listening
     case .transcribing: .transcribing
     case .error: .error
@@ -123,7 +108,10 @@ final class AppModel {
 
   var statusDescription: String {
     switch status {
-    case .idle: setup == .ready ? "Tympan, idle" : "Tympan, preparing"
+    case .idle:
+      files.isRunning
+        ? "Tympan, transcribing a file"
+        : models.canTranscribe ? "Tympan, idle" : "Tympan, preparing"
     case .listening: "Tympan, listening"
     case .transcribing: "Tympan, transcribing"
     case .error(let message): "Tympan, error: \(message)"
@@ -138,85 +126,8 @@ final class AppModel {
     case .downloading(let fraction): return "Downloading the model: \(Int(fraction * 100)) %"
     case .preparing(let message): return message
     case .failed(let message): return message
-    case .ready: return nil
+    case .ready, .unloaded: return nil
     }
-  }
-
-  // MARK: Model
-
-  /// Downloads the model, then prepares it for the Neural Engine (F6.1, F6.2).
-  func installModel() async {
-    setup = .downloading(0)
-    setupStarted = .now
-    do {
-      try await ModelDownloader().download(to: modelDirectory) { [weak self] fraction in
-        Task { @MainActor in self?.noteDownload(fraction) }
-      }
-    } catch {
-      setup = .failed(String(describing: error))
-      setupStarted = nil
-      return
-    }
-    await prepareEngine()
-  }
-
-  func prepareEngine() async {
-    setup = .preparing("Loading the model…")
-    setupStarted = .now
-    engineSummary = nil
-    do {
-      let loaded = try await PhononEngine.load(
-        modelDirectory: modelDirectory, windows: .allInBackground
-      ) { [weak self] phase in
-        Task { @MainActor in self?.noteLoad(phase) }
-      }
-      engine = loaded
-      refreshEngineSummary()
-      log.info("Model loaded in \(loaded.loadSeconds, format: .fixed(precision: 1)) s")
-      setup = .ready
-    } catch {
-      setup = .failed(String(describing: error))
-    }
-    setupStarted = nil
-  }
-
-  private func noteDownload(_ fraction: Double) {
-    guard case .downloading(let shown) = setup, fraction - shown >= 0.005 || fraction >= 1 else {
-      return
-    }
-    setup = .downloading(fraction)
-  }
-
-  private func noteLoad(_ phase: PhononEngine.LoadPhase) {
-    switch phase {
-    case .compiling:
-      if case .preparing = setup {
-        setup = .preparing("Preparing the model for this Mac. This takes a minute or two, once.")
-      }
-    case .windowLoading(let seconds):
-      preparingWindow = seconds
-    case .windowReady(let seconds):
-      if preparingWindow == seconds { preparingWindow = nil }
-      log.info("Encoder window of \(seconds) s ready")
-    case .ready:
-      break
-    }
-    refreshEngineSummary()
-  }
-
-  /// Reads which windows are ready from the engine; called on load events and by Settings.
-  func refreshEngineSummary() {
-    guard let engine else { return }
-    let ready = Set(engine.readyWindows)
-    let summary = EngineSummary(
-      name: engine.name, loadSeconds: engine.loadSeconds,
-      windows: engine.windows.map { seconds in
-        let state: WindowState =
-          ready.contains(seconds) ? .ready : seconds == preparingWindow ? .preparing : .waiting
-        return WindowStatus(seconds: seconds, state: state)
-      },
-      maxChunkSeconds: engine.info.maxChunkSeconds)
-    if summary != engineSummary { engineSummary = summary }
   }
 
   // MARK: Permissions
@@ -259,10 +170,12 @@ final class AppModel {
 
   func beginDictation() {
     guard status != .listening, status != .transcribing else { return }
-    guard engine != nil else {
+    guard models.canTranscribe else {
       status = .error("The model is not ready yet.")
       return
     }
+    // If the model was unloaded, it loads while the user speaks.
+    models.warmUp()
     switch MicrophoneCapture.authorization {
     case .authorized:
       startListening()
@@ -306,10 +219,12 @@ final class AppModel {
     let uid = settings.microphoneUID.isEmpty ? nil : settings.microphoneUID
     do {
       do {
-        try microphone.start(deviceUID: uid)
+        try microphone.start(
+          deviceUID: uid)
       } catch MicrophoneError.deviceUnavailable {
         // The chosen microphone is unplugged: fall back to the system input.
-        try microphone.start(deviceUID: nil)
+        try microphone.start(
+          deviceUID: nil)
       }
     } catch {
       status = .error(String(describing: error))
@@ -318,12 +233,25 @@ final class AppModel {
     status = .listening
     KeyboardShortcuts.enable(.cancelDictation)
     play("Tink")
+    if settings.muteSpeakers {
+      // After the start sound, which would otherwise be silenced too.
+      Task {
+        try? await Task.sleep(for: .milliseconds(180))
+        if status == .listening { speakers.mute() }
+      }
+    }
+  }
+
+  /// Gives the speakers back when the app quits in the middle of a dictation.
+  func restoreSpeakers() {
+    speakers.restore()
   }
 
   /// Escape while listening: stop without inserting anything (F1.3).
   func cancelDictation() {
     guard status == .listening else { return }
     microphone.cancel()
+    speakers.restore()
     KeyboardShortcuts.disable(.cancelDictation)
     status = .idle
   }
@@ -335,6 +263,7 @@ final class AppModel {
 
     let samples: [Float]
     do {
+      defer { speakers.restore() }
       samples = try microphone.stop()
     } catch {
       status = .error(String(describing: error))
@@ -343,7 +272,7 @@ final class AppModel {
     play("Pop")
 
     let speechSeconds = Double(samples.count) / engineSampleRate
-    guard speechSeconds >= Self.minimumSpeechSeconds, let engine else {
+    guard speechSeconds >= Self.minimumSpeechSeconds else {
       status = .idle
       return
     }
@@ -353,8 +282,11 @@ final class AppModel {
       do {
         // Longer than the engine window: cut at silences, transcribed chunk by chunk, then
         // inserted in one go (F1.7).
-        let queued = QueuedEngine(engine, queue: queue, priority: .dictation)
-        let text = try await ChunkedTranscriber(engine: queued).transcribe(samples).text
+        let transcript = try await models.withEngine { engine in
+          let queued = QueuedEngine(engine, queue: self.queue, priority: .dictation)
+          return try await ChunkedTranscriber(engine: queued).transcribe(samples)
+        }
+        let text = transcript.text
         let outcome = text.isEmpty ? nil : deliver(text)
         let delay = released.duration(to: .now)
         let milliseconds =
@@ -365,6 +297,9 @@ final class AppModel {
         log.info(
           "Dictation of \(speechSeconds, format: .fixed(precision: 1)) s inserted in \(milliseconds) ms"
         )
+        if !isOnboardingTestActive, settings.historyKeepsDictations {
+          history.record(source: .dictation, duration: speechSeconds, transcript: transcript)
+        }
         status = .idle
       } catch {
         status = .error(String(describing: error))

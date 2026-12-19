@@ -101,4 +101,12 @@ import Testing
     // -30 dB is the middle of the scale.
     #expect(abs(MicrophoneCapture.level(rootMeanSquare: 0.0316) - 0.5) < 0.01)
   }
+
+  /// Reads the output device without changing it: the volume of the machine running the tests
+  /// is left alone.
+  @Test func speakerMuteRestoresNothingWhenNothingWasMuted() {
+    let speakers = SpeakerMute()
+    _ = speakers.isAvailable
+    speakers.restore()
+  }
 }

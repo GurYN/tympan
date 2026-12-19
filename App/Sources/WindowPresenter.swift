@@ -23,6 +23,39 @@ enum WindowPresenter {
   }
 }
 
+/// Shows Tympan in the Dock and in the application switcher while one of its windows is open.
+///
+/// A menu bar app has no Dock icon, so a window that slips behind other applications cannot be
+/// reached with Command-Tab or the Dock. With a window open Tympan behaves like a regular
+/// application; with none it is a menu bar icon only.
+@MainActor
+enum DockPresence {
+  private static var observers: [NSObjectProtocol] = []
+
+  static func start() {
+    guard observers.isEmpty else { return }
+    let center = NotificationCenter.default
+    for name in [
+      NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification,
+      NSWindow.willCloseNotification, NSWindow.didMiniaturizeNotification,
+    ] {
+      observers.append(
+        center.addObserver(forName: name, object: nil, queue: .main) { _ in
+          // On the next turn a closing window is gone.
+          DispatchQueue.main.async { MainActor.assumeIsolated { update() } }
+        })
+    }
+  }
+
+  private static func update() {
+    let hasWindow = NSApp.windows.contains {
+      $0.styleMask.contains(.titled) && !($0 is NSPanel) && ($0.isVisible || $0.isMiniaturized)
+    }
+    let wanted: NSApplication.ActivationPolicy = hasWindow ? .regular : .accessory
+    if NSApp.activationPolicy() != wanted { NSApp.setActivationPolicy(wanted) }
+  }
+}
+
 /// Centers the window on the screen the first time it shows, and brings it forward.
 private struct PresentedWindow: NSViewRepresentable {
   final class Probe: NSView {

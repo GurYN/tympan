@@ -31,4 +31,6 @@ targets:
         product: TympanAudio
       - package: Tympan
         product: TympanEngine
+      - package: Tympan
+        product: TympanHistory
       - package: KeyboardShortcuts

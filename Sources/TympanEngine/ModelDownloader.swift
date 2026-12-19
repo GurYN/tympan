@@ -70,6 +70,71 @@ public struct ModelDescriptor: Sendable, Equatable {
         sha256: "8e24540efbf7ac8912e35c1689d838ec2e03d44e741a7e89c7ffc8a6ad2d065d",
         size: 577),
     ])
+
+  /// Phonon-2.5 English Core ML, with the checksums of its `SHA256SUMS` at this revision.
+  public static let phonon25English = ModelDescriptor(
+    name: "Phonon-2.5-English-CoreML",
+    repository: "FermionResearch/Phonon-2.5-English-CoreML",
+    revision: "68a18492c2a59b7cb33d3ca5dc06d8be453579e4",
+    files: [
+      ModelFile(
+        path: "Phonon-2.5-English.mlpackage/Data/com.apple.CoreML/weights/weight.bin",
+        sha256: "597947905f317ee9bfed5efb84b60880217584046d5cb193a910c9959fe6e1bb",
+        size: 329_432_768),
+      ModelFile(
+        path: "Phonon-2.5-English.mlpackage/Data/com.apple.CoreML/model.mlmodel",
+        sha256: "eb87c6f4138da6857d16e15d6f527e78226ac90804ec83e8cbd7feca33e3d0ea",
+        size: 2_500_482),
+      ModelFile(
+        path: "Phonon-2.5-English.mlpackage/Manifest.json",
+        sha256: "cbf78271d77ba6c0ef1fa56fd9481c551f37dfcb51f45b590db87513e0377a3c",
+        size: 617),
+      ModelFile(
+        path: "decoder.bin",
+        sha256: "0bc5d72c61d48f3ca731fae0824bd415278c5fb7c0fba6dc41941f9f2951d4ee",
+        size: 13_301_279),
+      ModelFile(
+        path: "NOTICE",
+        sha256: "33c1c49cbad0fc9dd8da7a9b4f7a17f0e86a41c793ae792942e79b48da2255ea",
+        size: 1901),
+      ModelFile(
+        path: "LICENSE-WEIGHTS-CC-BY-4.0.txt",
+        sha256: "9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411",
+        size: 18_657),
+      ModelFile(
+        path: "manifest.json",
+        sha256: "4682560886674dfa082ee26133e2797ac404ac519dd76704f81d21529ee4e6ad",
+        size: 597),
+    ])
+
+  /// The folder this model is installed in, under `ModelLocation.modelsDirectory`.
+  public var directory: URL {
+    ModelLocation.modelsDirectory.appendingPathComponent(name, isDirectory: true)
+  }
+}
+
+/// The models offered in Settings (F6.4). One is loaded at a time.
+public enum ModelChoice: String, Sendable, CaseIterable, Identifiable {
+  /// Phonon-2.5: 25 European languages, detected while listening.
+  case multilingual
+  /// Phonon-2.5 English: English only.
+  case english
+
+  public var id: String { rawValue }
+
+  public var descriptor: ModelDescriptor {
+    switch self {
+    case .multilingual: .phonon25
+    case .english: .phonon25English
+    }
+  }
+
+  public var title: String {
+    switch self {
+    case .multilingual: "Phonon-2.5 (25 languages)"
+    case .english: "Phonon-2.5 English"
+    }
+  }
 }
 
 public enum ModelDownloadError: Error, Equatable, CustomStringConvertible {

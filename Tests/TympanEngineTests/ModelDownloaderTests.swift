@@ -112,6 +112,18 @@ import Testing
     #expect(ModelDownloader().isComplete(at: directory))
   }
 
+  @Test func everyOfferedModelIsPinnedAndCheckable() {
+    for choice in ModelChoice.allCases {
+      let descriptor = choice.descriptor
+      #expect(descriptor.revision.count == 40)
+      #expect(descriptor.files.last?.path == "manifest.json")
+      #expect(descriptor.files.allSatisfy { $0.sha256.count == 64 && $0.size > 0 })
+      #expect(descriptor.directory.lastPathComponent == descriptor.name)
+      #expect(descriptor.baseURL?.absoluteString.contains(descriptor.revision) == true)
+    }
+    #expect(Set(ModelChoice.allCases.map(\.descriptor.name)).count == ModelChoice.allCases.count)
+  }
+
   @Test func parsesWindowLengthFromProgressPhase() {
     #expect(PhononEngine.windowSeconds(in: "loading enc_15s") == 15)
     #expect(PhononEngine.windowSeconds(in: "loaded enc_5s") == 5)

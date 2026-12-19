@@ -1,16 +1,19 @@
 import KeyboardShortcuts
 import SwiftUI
 import TympanAudio
+import TympanEngine
 
 /// Settings, one tab per subject (PRD, section 7).
 struct SettingsView: View {
   @Bindable var model: AppModel
   @State private var devices: [AudioInputDevice] = []
+  @State private var isConfirmingDeleteAll = false
 
   var body: some View {
     TabView {
       Tab("General", systemImage: "gearshape") { generalTab }
       Tab("Dictation", systemImage: "mic") { dictationTab }
+      Tab("History", systemImage: "clock") { historyTab }
       Tab("Model", systemImage: "cpu") { modelTab }
     }
     .frame(width: 520)
@@ -18,7 +21,7 @@ struct SettingsView: View {
       while !Task.isCancelled {
         devices = AudioDevices.inputDevices()
         model.refreshPermissions()
-        model.refreshEngineSummary()
+        model.models.refreshSummary()
         try? await Task.sleep(for: .seconds(2))
       }
     }
@@ -62,7 +65,7 @@ struct SettingsView: View {
         Toggle("Show an indicator on screen while dictating", isOn: $model.settings.overlayEnabled)
       }
 
-      Section("Microphone") {
+      Section {
         Picker("Input", selection: $model.settings.microphoneUID) {
           Text("System default").tag("")
           ForEach(devices) { Text($0.name).tag($0.uid) }
@@ -72,6 +75,16 @@ struct SettingsView: View {
             Text("Disconnected microphone").tag(model.settings.microphoneUID)
           }
         }
+        Toggle("Mute the speakers while dictating", isOn: $model.settings.muteSpeakers)
+      } header: {
+        Text("Microphone")
+      } footer: {
+        Text(
+          "With a video or music playing aloud, the microphone hears the speakers and Tympan "
+            + "writes what they say. Muting silences the Mac while you dictate and gives the "
+            + "sound back afterwards."
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
 
       if let measurement = model.lastMeasurement {
@@ -84,13 +97,65 @@ struct SettingsView: View {
     .settingsPage()
   }
 
+  private var historyTab: some View {
+    Form {
+      Section {
+        Picker("Keep transcriptions", selection: $model.settings.historyRetention) {
+          ForEach(HistoryRetention.allCases) { Text($0.title).tag($0) }
+        }
+        .onChange(of: model.settings.historyRetention) { model.history.applyRetention() }
+        Toggle("Keep dictations", isOn: $model.settings.historyKeepsDictations)
+          .disabled(model.settings.historyRetention == .none)
+        LabeledContent("Stored on this Mac") {
+          // Read again whenever the history changes.
+          let count = model.history.revision >= 0 ? model.history.count : 0
+          Text("\(count) transcription\(count == 1 ? "" : "s")")
+        }
+        Button("Delete All History…", role: .destructive) { isConfirmingDeleteAll = true }
+          .disabled(model.history.count == 0)
+      } footer: {
+        Text(
+          model.settings.historyRetention == .none
+            ? "Nothing new is kept. What is already stored stays until you delete it."
+            : "Transcriptions are kept in a file on this Mac and nowhere else. Without "
+              + "\"Keep dictations\", only transcribed files are stored."
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+      }
+    }
+    .settingsPage()
+    .confirmationDialog("Delete the whole history?", isPresented: $isConfirmingDeleteAll) {
+      Button("Delete All", role: .destructive) { model.history.deleteAll() }
+    } message: {
+      Text("Every stored transcription is removed from this Mac. This cannot be undone.")
+    }
+  }
+
   private var modelTab: some View {
     Form {
       Section {
-        LabeledContent("Status") { modelStatus }
-        if let summary = model.engineSummary {
-          LabeledContent("Model", value: summary.name)
+        Picker("Model", selection: modelChoice) {
+          ForEach(ModelChoice.allCases) { Text($0.title).tag($0) }
         }
+        .disabled(model.isWorking)
+        LabeledContent("Status") { modelStatus }
+        if model.setup == .missingModel {
+          LabeledContent("") {
+            Button("Download (\(Self.size(of: model.models.choice)))") {
+              Task { await model.models.install() }
+            }
+          }
+        }
+        Picker("Unload when unused", selection: $model.settings.unloadAfterMinutes) {
+          Text("Never").tag(0)
+          ForEach([5, 15, 30, 60], id: \.self) { Text("After \($0) minutes").tag($0) }
+        }
+      } footer: {
+        Text(
+          "One model is loaded at a time. An unloaded model frees its memory and loads again, "
+            + "in a few seconds, the next time you dictate or transcribe."
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
 
       if let summary = model.engineSummary {
@@ -128,9 +193,14 @@ struct SettingsView: View {
         Text("Ready")
       }
     case .missingModel:
-      Text("Not installed")
+      Text("Not downloaded")
+    case .unloaded:
+      Text("Unloaded, loads on the next use")
     case .downloading(let fraction):
-      Text("Downloading: \(Int(fraction * 100)) %")
+      HStack(spacing: 8) {
+        ProgressView(value: fraction).frame(width: 120)
+        Text("\(Int(fraction * 100)) %").monospacedDigit()
+      }
     case .preparing:
       HStack(spacing: 6) {
         ProgressView().controlSize(.small)
@@ -157,6 +227,16 @@ struct SettingsView: View {
     case .waiting:
       Text("Waiting").foregroundStyle(.secondary)
     }
+  }
+
+  private var modelChoice: Binding<ModelChoice> {
+    Binding(
+      get: { model.models.choice },
+      set: { choice in Task { await model.models.select(choice) } })
+  }
+
+  private static func size(of choice: ModelChoice) -> String {
+    ByteCountFormatter.string(fromByteCount: choice.descriptor.totalSize, countStyle: .file)
   }
 
   private func summary(of measurement: AppModel.Measurement) -> String {
