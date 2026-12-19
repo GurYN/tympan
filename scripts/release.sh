@@ -34,6 +34,10 @@ if [ -z "$identity" ]; then
 fi
 team="$(echo "$identity" | sed -n 's/.*(\([A-Z0-9]*\))$/\1/p')"
 
+# The build number is the date and time of the commit being built, in UTC: it grows with every
+# release and the same commit always gives the same number.
+number="$(TZ=UTC git log -1 --date=format-local:%Y%m%d.%H%M --format=%cd)"
+
 build=.build/release
 app="$build/Build/Products/Release/Tympan.app"
 
@@ -42,6 +46,7 @@ xcodegen generate >/dev/null
 xcodebuild -project Tympan.xcodeproj -scheme Tympan -configuration Release \
   -destination "platform=macOS,arch=arm64" -derivedDataPath "$build" -quiet \
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$identity" DEVELOPMENT_TEAM="$team" \
+  CURRENT_PROJECT_VERSION="$number" \
   OTHER_CODE_SIGN_FLAGS=--timestamp CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
   clean build 2>&1 | grep -E "error:|warning: " | grep -v appintentsmetadataprocessor || true
 [ -d "$app" ] || { echo "The build failed." >&2; exit 1; }
