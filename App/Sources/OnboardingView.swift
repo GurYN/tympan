@@ -1,13 +1,15 @@
 import KeyboardShortcuts
 import SwiftUI
 
-/// First launch: what Tympan does, the model, the shortcut, then Accessibility (PRD, section 7).
+/// First launch: what Tympan does, the model, the shortcut, Accessibility, then a last page that
+/// says it is ready (PRD, section 7).
 struct OnboardingView: View {
   private enum Step: Int, CaseIterable {
     case welcome
     case model
     case shortcut
     case accessibility
+    case ready
   }
 
   @Bindable var model: AppModel
@@ -22,6 +24,7 @@ struct OnboardingView: View {
         case .model: modelStep
         case .shortcut: shortcutStep
         case .accessibility: accessibilityStep
+        case .ready: readyStep
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -41,7 +44,7 @@ struct OnboardingView: View {
           Button("Back") { move(-1) }
             .buttonStyle(TileButtonStyle())
         }
-        Button(step == .accessibility ? "Done" : "Continue") { advance() }
+        Button(step == .ready ? "Start Using Tympan" : "Continue") { advance() }
           .buttonStyle(PrimaryButtonStyle())
           .keyboardShortcut(.defaultAction)
           .disabled(step == .model && model.setup != .ready)
@@ -63,7 +66,7 @@ struct OnboardingView: View {
   }
 
   private func advance() {
-    if step == .accessibility {
+    if step == .ready {
       model.settings.onboardingCompleted = true
       dismiss()
     } else {
@@ -197,6 +200,46 @@ struct OnboardingView: View {
         model.refreshPermissions()
         try? await Task.sleep(for: .seconds(1))
       }
+    }
+  }
+
+  private var readyStep: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      title("Tympan is ready")
+      Text("It stays in the menu bar, ready whenever you need it.")
+      FeatureRow(
+        symbol: "mic.fill",
+        text: "Use your shortcut in any application to dictate at the cursor.")
+      FeatureRow(
+        symbol: "doc.fill",
+        text: "Drop audio or video files on the menu bar icon to transcribe them.",
+        tint: Color(red: 0.36, green: 0.66, blue: 1))
+      FeatureRow(
+        symbol: "macwindow",
+        text: "Choose \"Transcribe an Application…\" in the menu to record what an app plays.",
+        tint: Color(red: 0.24, green: 0.84, blue: 0.69))
+
+      HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 3) {
+          Text("Tympan is free and open source.")
+            .font(.system(size: 13, weight: .semibold))
+          Text("If it saves you some typing, a coffee helps me keep improving it.")
+            .font(.system(size: 12.5))
+            .foregroundStyle(Theme.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        Spacer(minLength: 8)
+        Button {
+          Support.open()
+        } label: {
+          Label("Buy Me a Coffee", systemImage: "cup.and.saucer.fill")
+        }
+        .buttonStyle(TileButtonStyle(tint: Theme.accent))
+      }
+      .padding(14)
+      .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius))
+      .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.stroke))
+      .padding(.top, 6)
     }
   }
 }

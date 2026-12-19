@@ -119,7 +119,8 @@ that touches the app.
 - [ ] With no model installed, the welcome window downloads it, shows the progress and prepares
       it for the Neural Engine.
 - [ ] The test field receives the dictated text.
-- [ ] After "Done", the welcome window does not come back at the next launch.
+- [ ] The last page says Tympan is ready; "Buy Me a Coffee" opens the donation page.
+- [ ] After "Start Using Tympan", the welcome window does not come back at the next launch.
 
 ## System
 
