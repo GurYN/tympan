@@ -2,7 +2,7 @@
 
 PRODUCT_NAME = Tympan
 PRODUCT_BUNDLE_IDENTIFIER = com.vincidev.tympan
-MARKETING_VERSION = 0.5.0
+MARKETING_VERSION = 0.6.0
 // Builds made by scripts/release.sh carry the date and time of their commit instead.
 CURRENT_PROJECT_VERSION = 1
 SWIFT_VERSION = 6.0

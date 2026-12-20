@@ -18,7 +18,7 @@ download the models and to look for a new version.
 - **25 European languages**, recognised as you speak.
 - **Command line.** The `tympan` tool transcribes files too.
 
-Tympan is free, open source, and at version 0.5: it works, and it is young.
+Tympan is free, open source, and at version 0.6: it works, and it is young.
 
 ## Install
 
