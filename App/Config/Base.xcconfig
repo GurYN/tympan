@@ -9,6 +9,14 @@ SWIFT_VERSION = 6.0
 MACOSX_DEPLOYMENT_TARGET = 15.0
 ARCHS = arm64
 
+// A release leaves out what it never calls and the names of its functions, which are more than
+// half of the binary; they stay in the dSYM built beside the app, to read a crash report.
+DEAD_CODE_STRIPPING = YES
+DEPLOYMENT_POSTPROCESSING[config=Release] = YES
+STRIP_INSTALLED_PRODUCT[config=Release] = YES
+STRIP_STYLE[config=Release] = all
+DEBUG_INFORMATION_FORMAT[config=Release] = dwarf-with-dsym
+
 GENERATE_INFOPLIST_FILE = YES
 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
 INFOPLIST_KEY_LSUIElement = YES

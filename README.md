@@ -54,7 +54,7 @@ beside the history, readable by its owner only, and is deleted with its transcri
 ## Building from source
 
 - A Mac with Apple silicon, on macOS 15 or later.
-- Xcode 16 or later. The tests use Swift Testing, which the Command Line Tools alone cannot run.
+- Xcode 26 or later. The tests use Swift Testing, which the Command Line Tools alone cannot run.
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) to build the app: `brew install xcodegen`.
 
 ## Model

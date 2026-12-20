@@ -1,4 +1,4 @@
-// swift-tools-version:6.0
+// swift-tools-version:6.2
 import PackageDescription
 
 let package = Package(
@@ -17,7 +17,10 @@ let package = Package(
     .package(url: "https://github.com/fermionresearch/phonon-coreml", exact: "1.1.2"),
     .package(url: "https://github.com/apple/swift-argument-parser", from: "1.8.2"),
     .package(url: "https://github.com/groue/GRDB.swift", from: "7.12.1"),
-    .package(url: "https://github.com/FluidInference/FluidAudio", exact: "0.18.7"),
+    // Only the diarization of the library: its speech synthesis and text normalization, which
+    // Tympan does not use, stay out of the app.
+    .package(
+      url: "https://github.com/FluidInference/FluidAudio", exact: "0.18.7", traits: ["Diarizer"]),
   ],
   targets: [
     .target(name: "TympanCore"),
