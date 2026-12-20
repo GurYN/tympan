@@ -14,30 +14,37 @@ public enum TranscriptExporter {
     var text: String
     var segments: [Segment]
     var words: [Word]
+    /// The names given to the speakers, by number; absent when there are none.
+    var speakers: [String: String]?
   }
 
   public static func render(_ transcript: Transcript, as format: ExportFormat) throws -> String {
     switch format {
     case .txt: transcript.text + "\n"
-    case .srt: srt(SubtitleSegmenter.segments(from: transcript.words))
-    case .vtt: vtt(SubtitleSegmenter.segments(from: transcript.words))
+    case .srt: srt(SubtitleSegmenter.segments(from: transcript.words), names: transcript.name)
+    case .vtt: vtt(SubtitleSegmenter.segments(from: transcript.words), names: transcript.name)
     case .json: try json(transcript)
     }
   }
 
-  static func srt(_ segments: [Segment]) -> String {
+  /// A subtitle names its speaker where the speaker changes: "[John] …".
+  static func srt(_ segments: [Segment], names: (Int) -> String = { "Speaker \($0)" }) -> String {
     segments.enumerated().map { index, segment in
-      "\(index + 1)\n"
+      let changes = index == 0 || segments[index - 1].speaker != segment.speaker
+      let label = changes ? segment.speaker.map { "[\(names($0))] " } ?? "" : ""
+      return "\(index + 1)\n"
         + "\(timestamp(segment.start, separator: ",")) --> "
         + "\(timestamp(segment.end, separator: ","))\n"
-        + "\(wrap(segment.text))\n"
+        + "\(wrap(label + segment.text))\n"
     }.joined(separator: "\n")
   }
 
-  static func vtt(_ segments: [Segment]) -> String {
+  /// Every cue carries its speaker in a voice tag: `<v John>…`.
+  static func vtt(_ segments: [Segment], names: (Int) -> String = { "Speaker \($0)" }) -> String {
     let cues = segments.map { segment in
       "\(timestamp(segment.start, separator: ".")) --> "
         + "\(timestamp(segment.end, separator: "."))\n"
+        + (segment.speaker.map { "<v \(names($0))>" } ?? "")
         + "\(wrap(segment.text))\n"
     }
     return (["WEBVTT\n"] + cues).joined(separator: "\n")
@@ -46,7 +53,11 @@ public enum TranscriptExporter {
   static func json(_ transcript: Transcript) throws -> String {
     let document = JSONDocument(
       text: transcript.text, segments: SubtitleSegmenter.segments(from: transcript.words),
-      words: transcript.words)
+      words: transcript.words,
+      speakers: transcript.speakers.isEmpty
+        ? nil
+        : Dictionary(
+          uniqueKeysWithValues: transcript.speakers.map { (String($0), transcript.name(of: $0)) }))
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
     return String(decoding: try encoder.encode(document), as: UTF8.self) + "\n"

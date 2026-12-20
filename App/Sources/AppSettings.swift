@@ -104,6 +104,7 @@ final class AppSettings {
     static let muteSpeakers = "muteSpeakers"
     static let onboardingCompleted = "onboardingCompleted"
     static let dockIcon = "dockIcon"
+    static let tellsSpeakersApart = "tellsSpeakersApart"
   }
 
   @ObservationIgnored private let defaults: UserDefaults
@@ -150,6 +151,11 @@ final class AppSettings {
   var dockIcon: DockIcon {
     didSet { defaults.set(dockIcon.rawValue, forKey: Key.dockIcon) }
   }
+  /// The last answer to "Tell speakers apart", asked each time a recording starts. Off at
+  /// first: it downloads its own models the first time.
+  var tellsSpeakersApart: Bool {
+    didSet { defaults.set(tellsSpeakersApart, forKey: Key.tellsSpeakersApart) }
+  }
   /// Set when the system refuses to change the login item.
   var launchAtLoginError: String?
 
@@ -174,6 +180,7 @@ final class AppSettings {
     muteSpeakers = defaults.bool(forKey: Key.muteSpeakers)
     onboardingCompleted = defaults.bool(forKey: Key.onboardingCompleted)
     dockIcon = defaults.string(forKey: Key.dockIcon).flatMap(DockIcon.init) ?? .whenWindowOpen
+    tellsSpeakersApart = defaults.bool(forKey: Key.tellsSpeakersApart)
   }
 
   var launchAtLogin: Bool {

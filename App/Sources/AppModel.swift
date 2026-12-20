@@ -71,8 +71,10 @@ final class AppModel {
     self.settings = settings
     self.models = models
     self.history = history
-    files = FileTranscriptionCenter(models: models, history: history, queue: queue)
-    capture = CaptureSession(models: models, history: history, queue: queue)
+    let speakers = SpeakerLabeler()
+    files = FileTranscriptionCenter(
+      models: models, history: history, queue: queue, speakers: speakers)
+    capture = CaptureSession(models: models, history: history, queue: queue, speakers: speakers)
     registerShortcuts()
     capture.onFinished = { [weak self] name, duration, transcript, entry in
       self?.showCapture(name: name, duration: duration, transcript: transcript, entry: entry)
@@ -115,7 +117,8 @@ final class AppModel {
   /// Opens the file window and queues these files (F2.2).
   func transcribeFiles(_ urls: [URL]) {
     guard !urls.isEmpty else { return }
-    files.add(urls)
+    // Dropped on the menu bar icon: nowhere to ask, the last answer stands.
+    files.add(urls, tellsSpeakersApart: settings.tellsSpeakersApart)
     openWindow(WindowID.library)
     WindowPresenter.bringForward()
   }

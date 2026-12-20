@@ -1,6 +1,7 @@
 import Foundation
 import OSLog
 import Observation
+import TympanAudio
 import TympanCore
 import TympanHistory
 
@@ -16,16 +17,24 @@ final class HistoryCenter {
 
   @ObservationIgnored private let settings: AppSettings
   @ObservationIgnored private let store: HistoryStore?
+  /// The recordings kept to listen again, one file per entry, beside the history file.
+  @ObservationIgnored private let audioDirectory: URL
   @ObservationIgnored private let log = Logger(
     subsystem: "com.vincidev.tympan", category: "history")
 
+  // TYMPAN_HISTORY_PATH points the app at another history file, for demonstrations.
+  private static var historyURL: URL {
+    ProcessInfo.processInfo.environment["TYMPAN_HISTORY_PATH"].map { URL(fileURLWithPath: $0) }
+      ?? HistoryStore.defaultURL
+  }
+
   init(settings: AppSettings) {
     self.settings = settings
+    audioDirectory = Self.historyURL.deletingLastPathComponent()
+      .appendingPathComponent("audio", isDirectory: true)
     do {
       // TYMPAN_HISTORY_PATH points the app at another history file, for demonstrations.
-      let custom = ProcessInfo.processInfo.environment["TYMPAN_HISTORY_PATH"]
-      store = try HistoryStore(
-        url: custom.map { URL(fileURLWithPath: $0) } ?? HistoryStore.defaultURL)
+      store = try HistoryStore(url: Self.historyURL)
     } catch {
       store = nil
       lastError = String(describing: error)
@@ -52,6 +61,64 @@ final class HistoryCenter {
     let limit = Date.now.addingTimeInterval(-Double(days) * 86_400)
     if let removed = run({ try $0.purge(olderThan: limit) }), removed > 0 {
       log.info("History: \(removed) entries past the retention removed")
+      removeOrphanAudio()
+    }
+  }
+
+  // MARK: Kept recordings
+
+  /// The recording of an entry, when its sound was kept.
+  func audioURL(for id: Int64) -> URL? {
+    let url = audioFile(for: id)
+    return FileManager.default.fileExists(atPath: url.path) ? url : nil
+  }
+
+  /// Keeps the sound of an entry, 16 kHz mono, to listen to it again. Like the history, only
+  /// the owner of the file may read it.
+  func keepAudio(_ samples: [Float], for id: Int64) async {
+    let url = audioFile(for: id)
+    let directory = audioDirectory
+    // Encoding an hour of sound takes seconds: away from the interface.
+    let failure = await Task.detached(priority: .utility) { () -> String? in
+      do {
+        try FileManager.default.createDirectory(
+          at: directory, withIntermediateDirectories: true,
+          attributes: [.posixPermissions: 0o700])
+        // Created empty and private first, so the sound is never readable by others.
+        FileManager.default.createFile(
+          atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
+        try AudioFileWriter.writeM4A(samples, to: url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        return nil
+      } catch {
+        try? FileManager.default.removeItem(at: url)
+        if case .cannotWrite(_, let reason) = error as? AudioEncodingError { return reason }
+        return error.localizedDescription
+      }
+    }.value
+    if let failure {
+      log.error("Recording not kept: \(failure, privacy: .public)")
+    } else if entry(id: id) == nil {
+      // Deleted while its sound was being written.
+      try? FileManager.default.removeItem(at: url)
+    }
+  }
+
+  private func audioFile(for id: Int64) -> URL {
+    audioDirectory.appendingPathComponent("\(id).m4a")
+  }
+
+  /// Removes the recordings whose entry is gone: deleted, or past the retention.
+  private func removeOrphanAudio() {
+    guard let store, let kept = try? store.identifiers(),
+      let files = try? FileManager.default.contentsOfDirectory(
+        at: audioDirectory, includingPropertiesForKeys: nil)
+    else { return }
+    for file in files where file.pathExtension == "m4a" {
+      // Only the files Tympan names, "12.m4a": anything else in the folder is not its own.
+      guard let id = Int64(file.deletingPathExtension().lastPathComponent), !kept.contains(id)
+      else { continue }
+      try? FileManager.default.removeItem(at: file)
     }
   }
 
@@ -67,12 +134,19 @@ final class HistoryCenter {
     (try? store?.count()) ?? 0
   }
 
+  /// Keeps a transcript whose speakers were corrected or named.
+  func update(id: Int64, transcript: Transcript) {
+    run { try $0.update(id: id, transcript: transcript) }
+  }
+
   func delete(id: Int64) {
     run { try $0.delete(id: id) }
+    removeOrphanAudio()
   }
 
   func deleteAll() {
     run { try $0.deleteAll() }
+    removeOrphanAudio()
   }
 
   /// Runs a change on the store, records a failure and tells the windows to reload.

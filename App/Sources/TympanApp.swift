@@ -142,8 +142,8 @@ struct MenuContent: View {
 
     Button("Transcribe a File…") {
       // With no file chosen the window still opens: files can be dropped on it.
-      let urls = FilePanels.chooseAudioFiles()
-      model.files.add(urls)
+      let urls = FilePanels.chooseAudioFiles(settings: model.settings)
+      model.files.add(urls, tellsSpeakersApart: model.settings.tellsSpeakersApart)
       openWindow(id: WindowID.library)
       WindowPresenter.bringForward()
     }

@@ -123,6 +123,21 @@ public final class HistoryStore: Sendable {
           END;
           """)
     }
+    migrator.registerMigration("v2") { db in
+      try db.execute(
+        sql: """
+          -- The names given to the speakers, as JSON: {"1": "John"}.
+          ALTER TABLE entry ADD COLUMN speakers TEXT NOT NULL DEFAULT '{}';
+
+          -- A transcript can now be corrected: the index follows.
+          CREATE TRIGGER entry_au AFTER UPDATE ON entry BEGIN
+            INSERT INTO entry_fts(entry_fts, rowid, text, sourceName)
+            VALUES ('delete', old.id, old.text, old.sourceName);
+            INSERT INTO entry_fts(rowid, text, sourceName)
+            VALUES (new.id, new.text, new.sourceName);
+          END;
+          """)
+    }
     return migrator
   }
 
@@ -134,16 +149,36 @@ public final class HistoryStore: Sendable {
   ) throws(HistoryError) -> Int64 {
     try perform { database in
       let words = try JSONEncoder().encode(transcript.words)
+      let speakers = try Self.json(transcript.speakerNames)
       return try database.write { db in
         try db.execute(
           sql: """
-            INSERT INTO entry (date, source, sourceName, duration, text, words)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO entry (date, source, sourceName, duration, text, words, speakers)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-          arguments: [date, source.rawValue, sourceName, duration, transcript.text, words])
+          arguments: [
+            date, source.rawValue, sourceName, duration, transcript.text, words, speakers,
+          ])
         return db.lastInsertedRowID
       }
     }
+  }
+
+  /// Replaces the transcript of an entry, after its speakers were corrected or named.
+  public func update(id: Int64, transcript: Transcript) throws(HistoryError) {
+    try perform { database in
+      let words = try JSONEncoder().encode(transcript.words)
+      let speakers = try Self.json(transcript.speakerNames)
+      try database.write { db in
+        try db.execute(
+          sql: "UPDATE entry SET text = ?, words = ?, speakers = ? WHERE id = ?",
+          arguments: [transcript.text, words, speakers, id])
+      }
+    }
+  }
+
+  private static func json(_ names: [Int: String]) throws -> String {
+    String(decoding: try JSONEncoder().encode(names), as: UTF8.self)
   }
 
   /// The entries, newest first. With a query, only those whose text or source name contains
@@ -186,11 +221,13 @@ public final class HistoryStore: Sendable {
           let row = try Row.fetchOne(db, sql: "SELECT * FROM entry WHERE id = ?", arguments: [id])
         else { return nil }
         let words = try JSONDecoder().decode([Word].self, from: row["words"] as Data)
+        let names = try JSONDecoder().decode(
+          [Int: String].self, from: Data((row["speakers"] as String).utf8))
         return HistoryEntry(
           id: row["id"], date: row["date"],
           source: HistorySource(rawValue: row["source"]) ?? .file,
           sourceName: row["sourceName"], duration: row["duration"],
-          transcript: Transcript(text: row["text"], words: words))
+          transcript: Transcript(text: row["text"], words: words, speakerNames: names))
       }
     }
   }
@@ -220,6 +257,13 @@ public final class HistoryStore: Sendable {
         try db.execute(sql: "DELETE FROM entry WHERE date < ?", arguments: [date])
         return db.changesCount
       }
+    }
+  }
+
+  /// The identifiers of every entry, to tell which kept recordings still have one.
+  public func identifiers() throws(HistoryError) -> Set<Int64> {
+    try perform { database in
+      try database.read { db in try Set(Int64.fetchAll(db, sql: "SELECT id FROM entry")) }
     }
   }
 

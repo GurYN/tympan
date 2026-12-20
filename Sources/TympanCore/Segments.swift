@@ -5,11 +5,14 @@ public struct Segment: Codable, Sendable, Equatable {
   public var text: String
   public var start: Double
   public var end: Double
+  /// Who talks, numbered from 1, when the speakers were told apart.
+  public var speaker: Int?
 
-  public init(text: String, start: Double, end: Double) {
+  public init(text: String, start: Double, end: Double, speaker: Int? = nil) {
     self.text = text
     self.start = start
     self.end = end
+    self.speaker = speaker
   }
 }
 
@@ -24,39 +27,49 @@ public enum SubtitleSegmenter {
     public init() {}
   }
 
-  /// Groups words into segments: sentence end, silence, maximum length or duration.
+  /// Groups words into segments: sentence end, silence, maximum length or duration, change
+  /// of speaker.
   public static func segments(from words: [Word], limits: Limits = Limits()) -> [Segment] {
-    var segments: [Segment] = []
-    var current: [Word] = []
-
-    func flush() {
-      guard let first = current.first, let last = current.last else { return }
-      segments.append(
-        Segment(
-          text: current.map(\.text).joined(separator: " "), start: first.start,
-          end: max(last.end, first.start)))
-      current.removeAll(keepingCapacity: true)
+    var segments = ranges(of: words, limits: limits).map { range in
+      let (first, last) = (words[range.lowerBound], words[range.upperBound - 1])
+      return Segment(
+        text: words[range].map(\.text).joined(separator: " "), start: first.start,
+        end: max(last.end, first.start), speaker: first.speaker)
     }
-
-    for word in words {
-      if let first = current.first, let last = current.last {
-        let length = current.reduce(0) { $0 + $1.text.count + 1 } + word.text.count
-        if length > limits.maxCharacters
-          || word.end - first.start > limits.maxDuration
-          || word.start - last.end > limits.maxGap
-        {
-          flush()
-        }
-      }
-      current.append(word)
-      if let ending = word.text.last, ".?!…".contains(ending) { flush() }
-    }
-    flush()
-
     // A subtitle never runs into the next one.
     for index in segments.indices.dropLast() where segments[index].end > segments[index + 1].start {
       segments[index].end = max(segments[index].start, segments[index + 1].start)
     }
     return segments
+  }
+
+  /// The words of each segment, as ranges of `words`.
+  public static func ranges(of words: [Word], limits: Limits = Limits()) -> [Range<Int>] {
+    var ranges: [Range<Int>] = []
+    var start = 0
+    var length = 0
+
+    for (index, word) in words.enumerated() {
+      if index > start {
+        let (first, last) = (words[start], words[index - 1])
+        if length + word.text.count > limits.maxCharacters
+          || word.end - first.start > limits.maxDuration
+          || word.start - last.end > limits.maxGap
+          || word.speaker != last.speaker
+        {
+          ranges.append(start..<index)
+          start = index
+          length = 0
+        }
+      }
+      length += word.text.count + 1
+      if let ending = word.text.last, ".?!…".contains(ending) {
+        ranges.append(start..<index + 1)
+        start = index + 1
+        length = 0
+      }
+    }
+    if start < words.count { ranges.append(start..<words.count) }
+    return ranges
   }
 }

@@ -9,6 +9,7 @@ let package = Package(
     .library(name: "TympanAudio", targets: ["TympanAudio"]),
     .library(name: "TympanEngine", targets: ["TympanEngine"]),
     .library(name: "TympanHistory", targets: ["TympanHistory"]),
+    .library(name: "TympanDiarization", targets: ["TympanDiarization"]),
     .executable(name: "tympan", targets: ["tympan"]),
   ],
   dependencies: [
@@ -16,6 +17,7 @@ let package = Package(
     .package(url: "https://github.com/fermionresearch/phonon-coreml", exact: "1.1.2"),
     .package(url: "https://github.com/apple/swift-argument-parser", from: "1.8.2"),
     .package(url: "https://github.com/groue/GRDB.swift", from: "7.12.1"),
+    .package(url: "https://github.com/FluidInference/FluidAudio", exact: "0.18.7"),
   ],
   targets: [
     .target(name: "TympanCore"),
@@ -34,12 +36,20 @@ let package = Package(
         .product(name: "GRDB", package: "GRDB.swift"),
       ]
     ),
+    .target(
+      name: "TympanDiarization",
+      dependencies: [
+        "TympanCore",
+        .product(name: "FluidAudio", package: "FluidAudio"),
+      ]
+    ),
     .executableTarget(
       name: "tympan",
       dependencies: [
         "TympanCore",
         "TympanAudio",
         "TympanEngine",
+        "TympanDiarization",
         .product(name: "ArgumentParser", package: "swift-argument-parser"),
       ]
     ),

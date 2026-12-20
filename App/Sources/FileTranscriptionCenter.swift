@@ -17,6 +17,10 @@ struct FileJob: Identifiable, Equatable {
 
   let id = UUID()
   let url: URL
+  /// Says who talks once the file is transcribed, and keeps its sound to check it by ear.
+  var tellsSpeakersApart = false
+  /// True once the text is there and the speakers are being worked out.
+  var isTellingSpeakersApart = false
   var state: State = .waiting
   /// Seconds of audio, known once the file is open.
   var duration: Double = 0
@@ -53,13 +57,18 @@ final class FileTranscriptionCenter {
   @ObservationIgnored private let models: ModelManager
   @ObservationIgnored private let history: HistoryCenter
   @ObservationIgnored private let queue: TranscriptionQueue
+  @ObservationIgnored private let speakers: SpeakerLabeler
   @ObservationIgnored private var running: (id: FileJob.ID, task: Task<Void, Never>)?
   @ObservationIgnored private let log = Logger(subsystem: "com.vincidev.tympan", category: "files")
 
-  init(models: ModelManager, history: HistoryCenter, queue: TranscriptionQueue) {
+  init(
+    models: ModelManager, history: HistoryCenter, queue: TranscriptionQueue,
+    speakers: SpeakerLabeler
+  ) {
     self.models = models
     self.history = history
     self.queue = queue
+    self.speakers = speakers
   }
 
   var isRunning: Bool { running != nil }
@@ -71,9 +80,11 @@ final class FileTranscriptionCenter {
 
   /// Adds the files Tympan can read to the queue; returns how many were refused.
   @discardableResult
-  func add(_ urls: [URL]) -> Int {
+  func add(_ urls: [URL], tellsSpeakersApart: Bool) -> Int {
     let accepted = urls.filter(AudioFileReader.isSupported)
-    for url in accepted { jobs.append(FileJob(url: url)) }
+    for url in accepted {
+      jobs.append(FileJob(url: url, tellsSpeakersApart: tellsSpeakersApart))
+    }
     // Show what was just added.
     if let first = accepted.first, let job = jobs.last(where: { $0.url == first }) {
       selection = .job(job.id)
@@ -112,15 +123,16 @@ final class FileTranscriptionCenter {
     guard running == nil, let next = jobs.first(where: { $0.state == .waiting }) else { return }
     let id = next.id
     let url = next.url
+    let tellsSpeakersApart = next.tellsSpeakersApart
     let task = Task {
-      await self.transcribe(id: id, url: url)
+      await self.transcribe(id: id, url: url, tellsSpeakersApart: tellsSpeakersApart)
       self.running = nil
       self.startNext()
     }
     running = (id, task)
   }
 
-  private func transcribe(id: FileJob.ID, url: URL) async {
+  private func transcribe(id: FileJob.ID, url: URL, tellsSpeakersApart: Bool) async {
     update(id) { $0.state = .running(ProgressEstimate(processed: 0, total: 0, elapsed: 0)) }
     do {
       let reader = try await AudioFileReader.open(url)
@@ -128,7 +140,7 @@ final class FileTranscriptionCenter {
       update(id) { $0.duration = duration }
 
       var started = ContinuousClock.now
-      let transcript = try await models.withEngine { engine in
+      var transcript = try await models.withEngine { engine in
         // The clock starts once the model is there: loading it is not transcription time.
         let began = ContinuousClock.now
         started = began
@@ -141,8 +153,21 @@ final class FileTranscriptionCenter {
         }
       }
       try Task.checkCancellation()
+      // The speakers need the whole sound at once: the file is read a second time, which is
+      // quick, rather than held in memory during the transcription.
+      var samples: [Float]?
+      if tellsSpeakersApart, !transcript.words.isEmpty {
+        update(id) { $0.isTellingSpeakersApart = true }
+        // A file that went away meanwhile keeps its transcript, without speakers.
+        if let decoded = try? await AudioFileDecoder.decode(url) {
+          transcript = await speakers.label(transcript, samples: decoded)
+          samples = decoded
+        }
+        try Task.checkCancellation()
+      }
       let entry = history.record(
         source: .file, name: url.lastPathComponent, duration: duration, transcript: transcript)
+      if let samples, let entry { await history.keepAudio(samples, for: entry) }
       if let entry {
         // The file leaves the queue: from now on it is a history entry.
         let wasSelected = selection == .job(id)

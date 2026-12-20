@@ -29,4 +29,6 @@ targets:
         product: TympanEngine
       - package: Tympan
         product: TympanHistory
+      - package: Tympan
+        product: TympanDiarization
       - package: KeyboardShortcuts

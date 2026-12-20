@@ -31,6 +31,22 @@ import TympanCore
     #expect(try store.count() == 1)
   }
 
+  @Test func keepsCorrectedSpeakersAndTheirNamesSearchable() throws {
+    let store = try HistoryStore()
+    var spoken = transcript("Bonjour à tous")
+    let id = try store.add(source: .application, duration: 3, transcript: spoken)
+
+    spoken.setSpeaker(nil, fromWord: 1)
+    spoken.renameSpeaker(2, to: "Margaux")
+    try store.update(id: id, transcript: spoken)
+
+    let entry = try #require(try store.entry(id: id))
+    #expect(entry.transcript == spoken)
+    #expect(entry.transcript.text == "Speaker 1: Bonjour\n\nMargaux: à tous")
+    #expect(try store.summaries(matching: "margaux").map(\.id) == [id])
+    #expect(try store.count() == 1)
+  }
+
   @Test func theFileIsReadableByItsOwnerOnly() throws {
     let folder = FileManager.default.temporaryDirectory
       .appendingPathComponent("tympan-history-\(UUID().uuidString)")

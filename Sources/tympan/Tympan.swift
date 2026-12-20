@@ -9,7 +9,7 @@ struct Tympan: AsyncParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "tympan",
     abstract: "Local speech-to-text with Phonon-2.5.",
-    subcommands: [Transcribe.self, Bench.self]
+    subcommands: [Transcribe.self, Bench.self, Diarize.self]
   )
 }
 

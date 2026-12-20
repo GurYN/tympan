@@ -27,6 +27,29 @@ The greedy TDT decoder in Sources/PhononTDT is Fermion Research's C implementati
 
 ------------------------------------------------------------------------
 
+Speaker diarization models (telling speakers apart)
+Core ML conversions by Fluid Inference of the pyannote speaker-diarization-community-1
+pipeline (pyannote), with its WeSpeaker speaker embedding and the PLDA parameters of
+BUT Speech@FIT (Brno University of Technology). The files are modified conversions of the
+original models.
+Licensed under the Creative Commons Attribution 4.0 International licence (CC-BY-4.0):
+https://creativecommons.org/licenses/by/4.0/
+https://huggingface.co/pyannote/speaker-diarization-community-1
+https://huggingface.co/FluidInference/speaker-diarization-coreml (see its NOTICE.md)
+Tympan downloads them the first time speakers are told apart; they are not part of the
+application.
+
+------------------------------------------------------------------------
+
+FluidAudio
+https://github.com/FluidInference/FluidAudio
+Copyright Fluid Inference
+Apache License, Version 2.0 (full text at the end of this file)
+FluidAudio includes third-party code under its own licences, listed in the
+ThirdPartyLicenses folder of its repository.
+
+------------------------------------------------------------------------
+
 GRDB.swift
 https://github.com/groue/GRDB.swift
 

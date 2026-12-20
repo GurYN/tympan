@@ -31,9 +31,19 @@ enum Clipboard {
 
 @MainActor
 enum FilePanels {
-  /// Asks for audio or video files to transcribe (F2.2).
-  static func chooseAudioFiles() -> [URL] {
+  /// Asks for audio or video files to transcribe (F2.2), and whether to tell their speakers
+  /// apart: a checkbox in the panel, ticked as it was left last time.
+  @MainActor
+  static func chooseAudioFiles(settings: AppSettings) -> [URL] {
     let panel = NSOpenPanel()
+    let speakers = NSButton(
+      checkboxWithTitle: "Tell speakers apart, and keep the sound to listen again",
+      target: nil, action: nil)
+    speakers.state = settings.tellsSpeakersApart ? .on : .off
+    let accessory = NSStackView(views: [speakers])
+    accessory.edgeInsets = NSEdgeInsets(top: 10, left: 20, bottom: 10, right: 20)
+    panel.accessoryView = accessory
+    panel.isAccessoryViewDisclosed = true
     panel.allowsMultipleSelection = true
     panel.canChooseDirectories = false
     panel.allowedContentTypes = AudioFileReader.supportedExtensions.sorted().compactMap {
@@ -42,7 +52,9 @@ enum FilePanels {
     panel.message = "Choose audio or video files to transcribe"
     panel.prompt = "Transcribe"
     NSApp.activate(ignoringOtherApps: true)
-    return panel.runModal() == .OK ? panel.urls : []
+    guard panel.runModal() == .OK else { return [] }
+    settings.tellsSpeakersApart = speakers.state == .on
+    return panel.urls
   }
 
   /// Asks where to save the transcript in this format, and writes it (F2.5).
@@ -105,21 +117,69 @@ struct ExportMenu: View {
 }
 
 /// A transcript as timestamped segments; a click copies the segment (F2.4).
+///
+/// With `onEdit`, a click on a speaker's name, or a right click on any segment, says who
+/// talks from there until the speaker next changes.
 struct SegmentList: View {
   let transcript: Transcript
+  /// Called with the corrected transcript; nil for a transcript that is not kept.
+  var onEdit: ((Transcript) -> Void)?
+  /// Set when the recording can be listened to: the segment being heard is lit and kept in
+  /// view, and a click on a time plays from there.
+  var player: TranscriptPlayer?
   @State private var segments: [Segment] = []
+  /// The index, in the transcript's words, of the first word of each segment.
+  @State private var firstWords: [Int] = []
   @State private var copied: Int?
 
+  /// The segment being heard: the last one that started.
+  private var heard: Int? {
+    guard let player, player.isAvailable, player.isPlaying || player.time > 0 else { return nil }
+    return segments.lastIndex { $0.start <= player.time + 0.05 }
+  }
+
   var body: some View {
+    ScrollViewReader { proxy in
+      list.onChange(of: heard) {
+        guard let heard, player?.isPlaying == true else { return }
+        withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(heard, anchor: .center) }
+      }
+    }
+  }
+
+  private var list: some View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 2) {
         ForEach(segments.indices, id: \.self) { index in
-          SegmentRow(segment: segments[index], isCopied: copied == index) {
-            Clipboard.copy(segments[index].text)
-            copied = index
-            Task {
-              try? await Task.sleep(for: .seconds(1.2))
-              if copied == index { copied = nil }
+          let speaker = segments[index].speaker
+          let isEditable = onEdit != nil && firstWords.indices.contains(index)
+          SegmentRow(
+            segment: segments[index],
+            isHeard: heard == index,
+            play: player?.isAvailable == true
+              ? { player?.play(from: segments[index].start) } : nil,
+            // Named where the speaker changes.
+            speaker: index > 0 && segments[index - 1].speaker == speaker ? nil : speaker,
+            speakerName: speaker.map(transcript.name) ?? "",
+            isCopied: copied == index,
+            copy: {
+              Clipboard.copy(segments[index].text)
+              copied = index
+              Task {
+                try? await Task.sleep(for: .seconds(1.2))
+                if copied == index { copied = nil }
+              }
+            },
+            speakerChoices: {
+              if isEditable { speakerChoices(fromWord: firstWords[index], current: speaker) }
+            }
+          )
+          .id(index)
+          .contextMenu {
+            if isEditable {
+              Menu("Speaker From Here") {
+                speakerChoices(fromWord: firstWords[index], current: speaker)
+              }
             }
           }
         }
@@ -128,49 +188,118 @@ struct SegmentList: View {
       .padding(.vertical, 14)
     }
     .task(id: transcript) {
-      segments = Self.segments(of: transcript)
+      (segments, firstWords) = Self.segments(of: transcript)
       copied = nil
     }
   }
 
-  static func segments(of transcript: Transcript) -> [Segment] {
+  /// The other speakers, then someone new.
+  @ViewBuilder private func speakerChoices(fromWord word: Int, current: Int?) -> some View {
+    let others = transcript.speakers.filter { $0 != current }
+    ForEach(others, id: \.self) { speaker in
+      Button(transcript.name(of: speaker)) { edit { $0.setSpeaker(speaker, fromWord: word) } }
+    }
+    if !others.isEmpty { Divider() }
+    Button("New Speaker") { edit { $0.setSpeaker(nil, fromWord: word) } }
+  }
+
+  private func edit(_ change: (inout Transcript) -> Void) {
+    var changed = transcript
+    change(&changed)
+    if changed != transcript { onEdit?(changed) }
+  }
+
+  static func segments(of transcript: Transcript) -> ([Segment], [Int]) {
     let segments = SubtitleSegmenter.segments(from: transcript.words)
     if segments.isEmpty, !transcript.text.isEmpty {
-      return [Segment(text: transcript.text, start: 0, end: 0)]
+      return ([Segment(text: transcript.text, start: 0, end: 0)], [])
     }
-    return segments
+    return (segments, SubtitleSegmenter.ranges(of: transcript.words).map(\.lowerBound))
   }
 }
 
-/// One timestamped segment; a click copies it.
-private struct SegmentRow: View {
+/// One timestamped segment; a click copies it. Where the speaker changes, their name sits
+/// above the text: a menu that gives the passage to someone else.
+private struct SegmentRow<Choices: View>: View {
   let segment: Segment
+  /// True while this segment is being listened to.
+  let isHeard: Bool
+  /// Plays the recording from this segment; nil when its sound was not kept.
+  let play: (() -> Void)?
+  /// Set where the speaker's name is shown.
+  let speaker: Int?
+  let speakerName: String
   let isCopied: Bool
   let copy: () -> Void
+  @ViewBuilder let speakerChoices: () -> Choices
   @State private var isHovered = false
 
   var body: some View {
-    Button(action: copy) {
+    VStack(alignment: .leading, spacing: 0) {
+      if let speaker {
+        Menu {
+          speakerChoices()
+        } label: {
+          HStack(spacing: 6) {
+            Circle().fill(Theme.speaker(speaker)).frame(width: 7, height: 7)
+            Text(speakerName).font(.system(size: 11.5, weight: .semibold))
+          }
+          .foregroundStyle(Theme.speaker(speaker))
+        }
+        // A plain button keeps the label's own colour, which a borderless menu tints.
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .padding(.leading, 74)
+        .padding(.top, 10)
+        .help("Who talks from here")
+      }
       HStack(alignment: .firstTextBaseline, spacing: 14) {
-        Text(isCopied ? "Copied" : Formatting.clock(segment.start))
-          .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-          .foregroundStyle(isCopied ? Theme.accent : Theme.textTertiary)
-          .frame(width: 50, alignment: .trailing)
-        Text(segment.text)
-          .font(.system(size: 14.5))
-          .lineSpacing(4)
-          .foregroundStyle(Theme.text)
-          .frame(maxWidth: .infinity, alignment: .leading)
+        time
+        Button(action: copy) {
+          Text(segment.text)
+            .font(.system(size: 14.5))
+            .lineSpacing(4)
+            .foregroundStyle(Theme.text)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Click to copy this segment")
       }
       .padding(.horizontal, 10)
       .padding(.vertical, 8)
       .background(
-        isHovered ? Color.white.opacity(0.05) : .clear, in: RoundedRectangle(cornerRadius: 8)
+        isHeard
+          ? Theme.accent.opacity(0.16) : isHovered ? Color.white.opacity(0.05) : .clear,
+        in: RoundedRectangle(cornerRadius: 8)
       )
-      .contentShape(RoundedRectangle(cornerRadius: 8))
+      .onHover { isHovered = $0 }
     }
-    .buttonStyle(.plain)
-    .onHover { isHovered = $0 }
-    .help("Click to copy this segment")
+  }
+
+  /// The time of the segment; with a recording, a button that plays from there.
+  @ViewBuilder private var time: some View {
+    let label = Group {
+      if isCopied {
+        Text("Copied")
+      } else if play != nil, isHovered || isHeard {
+        Label(Formatting.clock(segment.start), systemImage: "play.fill")
+          .labelStyle(.titleAndIcon)
+      } else {
+        Text(Formatting.clock(segment.start))
+      }
+    }
+    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+    .foregroundStyle(isCopied || isHeard ? Theme.accent : Theme.textTertiary)
+    .frame(width: 50, alignment: .trailing)
+    if let play {
+      Button(action: play) { label.contentShape(Rectangle()) }
+        .buttonStyle(.plain)
+        .help("Listen from here")
+    } else {
+      label
+    }
   }
 }

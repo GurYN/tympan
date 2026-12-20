@@ -18,6 +18,8 @@ struct LibraryView: View {
   @State private var isConfirmingDeleteAll = false
   @State private var notice: String?
   @State private var didCopy = false
+  @State private var showsSpeakers = true
+  @State private var player = TranscriptPlayer()
 
   private var files: FileTranscriptionCenter { model.files }
   private var history: HistoryCenter { model.history }
@@ -84,6 +86,10 @@ struct LibraryView: View {
       // Deleted, or purged by the retention.
       if entry == nil { files.selection = nil }
     }
+    .task(id: entry?.id) {
+      player.load(entry.flatMap { history.audioURL(for: $0.id) })
+    }
+    .onDisappear { player.pause() }
   }
 
   // MARK: Left column
@@ -144,7 +150,7 @@ struct LibraryView: View {
       .padding(.top, 14)
 
       Button {
-        add(FilePanels.chooseAudioFiles())
+        add(FilePanels.chooseAudioFiles(settings: model.settings))
       } label: {
         Label("Transcribe Files", systemImage: "plus")
           .frame(maxWidth: .infinity)
@@ -266,7 +272,7 @@ struct LibraryView: View {
 
   private func add(_ urls: [URL]) {
     guard !urls.isEmpty else { return }
-    let refused = files.add(urls)
+    let refused = files.add(urls, tellsSpeakersApart: model.settings.tellsSpeakersApart)
     notice =
       refused == 0
       ? nil
@@ -312,6 +318,16 @@ struct LibraryView: View {
 
       ExportMenu(
         transcript: shownTranscript?.transcript, suggestedName: shownTranscript?.name ?? "")
+
+      if let entry, !entry.transcript.speakers.isEmpty {
+        Button {
+          showsSpeakers.toggle()
+        } label: {
+          Label("Speakers", systemImage: "person.2")
+        }
+        .buttonStyle(TileButtonStyle(tint: showsSpeakers ? Theme.accent : Theme.text))
+        .help(showsSpeakers ? "Hide the speakers panel" : "Name and merge the speakers")
+      }
 
       Button(role: .destructive) {
         deleteSelection()
@@ -376,7 +392,10 @@ struct LibraryView: View {
         chips: [
           (entry.date.formatted(date: .abbreviated, time: .shortened), "calendar"),
           (Formatting.clock(entry.duration), "waveform"),
-        ])
+        ],
+        // A dictation is one voice: its text stays as it was said.
+        onEdit: entry.source == .dictation && entry.transcript.speakers.isEmpty
+          ? nil : { history.update(id: entry.id, transcript: $0) })
     } else if let job = files.selectedJob {
       jobDetail(job)
     } else {
@@ -403,9 +422,19 @@ struct LibraryView: View {
       .foregroundStyle(Theme.textSecondary)
       .multilineTextAlignment(.center)
       .frame(maxWidth: 380)
-      Button("Choose Files…") { add(FilePanels.chooseAudioFiles()) }
+      Button("Choose Files…") { add(FilePanels.chooseAudioFiles(settings: model.settings)) }
         .buttonStyle(PrimaryButtonStyle())
         .padding(.top, 4)
+      Toggle(isOn: Bindable(model.settings).tellsSpeakersApart) {
+        Text("Tell speakers apart")
+          .font(.system(size: 12.5, weight: .medium))
+          .foregroundStyle(Theme.textSecondary)
+      }
+      .toggleStyle(.switch)
+      .controlSize(.small)
+      .tint(Theme.accent)
+      .padding(.top, 6)
+      .help("Says who talks in the files you add, and keeps their sound to listen again")
     }
     .padding(36)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -419,7 +448,7 @@ struct LibraryView: View {
 
   private func transcript(
     _ transcript: Transcript, title: String, source: HistorySource?,
-    chips: [(text: String, symbol: String)]
+    chips: [(text: String, symbol: String)], onEdit: ((Transcript) -> Void)? = nil
   ) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: 10) {
@@ -440,7 +469,20 @@ struct LibraryView: View {
       .padding(.horizontal, 28)
       .padding(.bottom, 16)
       Rectangle().fill(Theme.stroke).frame(height: 1)
-      SegmentList(transcript: transcript)
+      // Only a kept transcript has a recording to listen to.
+      let listens = onEdit != nil && player.isAvailable
+      HStack(spacing: 0) {
+        SegmentList(transcript: transcript, onEdit: onEdit, player: listens ? player : nil)
+        if showsSpeakers, let onEdit, !transcript.speakers.isEmpty {
+          Rectangle().fill(Theme.stroke).frame(width: 1)
+          // A name being typed belongs to this transcript, not to the next one shown.
+          SpeakersPanel(transcript: transcript, onEdit: onEdit).id(files.selection)
+        }
+      }
+      if listens {
+        Rectangle().fill(Theme.stroke).frame(height: 1)
+        PlayerBar(player: player)
+      }
     }
   }
 
@@ -459,7 +501,7 @@ struct LibraryView: View {
           .truncationMode(.middle)
         GradientProgress(fraction: progress.fraction)
           .frame(maxWidth: 380)
-        Text(Self.progressLine(progress))
+        Text(job.isTellingSpeakersApart ? "Telling speakers apart…" : Self.progressLine(progress))
           .font(.system(size: 13).monospacedDigit())
           .foregroundStyle(Theme.textSecondary)
         Button("Cancel") { files.cancel(job.id) }

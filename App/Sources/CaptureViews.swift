@@ -20,7 +20,7 @@ struct CapturePickerView: View {
         picker
       }
     }
-    .frame(minWidth: 400, minHeight: 440)
+    .frame(minWidth: 400, minHeight: 500)
     .themedWindow()
   }
 
@@ -59,6 +59,28 @@ struct CapturePickerView: View {
       }
 
       Rectangle().fill(Theme.stroke).frame(height: 1)
+      Toggle(isOn: Bindable(model.settings).tellsSpeakersApart) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text("Tell speakers apart")
+            .font(.system(size: 13, weight: .semibold))
+          Text(
+            "Says who talks, once the recording stops, and keeps the sound with the "
+              + "transcript so you can listen again. Worked out on this Mac; the first time, "
+              + "Tympan downloads about 20 MB of models."
+          )
+          .font(.system(size: 11.5))
+          .foregroundStyle(Theme.textSecondary)
+          .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      .toggleStyle(.switch)
+      .tint(Theme.accent)
+      .padding(.horizontal, 20)
+      .padding(.vertical, 12)
+      .disabled(session.isActive)
+
+      Rectangle().fill(Theme.stroke).frame(height: 1)
       HStack(spacing: 12) {
         Group {
           if case .failed(let message) = session.state {
@@ -76,7 +98,11 @@ struct CapturePickerView: View {
         Button {
           guard let target = targets.first(where: { $0.id == choice }) else { return }
           Task {
-            if await session.start(target) { dismissWindow(id: WindowID.capture) }
+            if await session.start(
+              target, tellsSpeakersApart: model.settings.tellsSpeakersApart)
+            {
+              dismissWindow(id: WindowID.capture)
+            }
           }
         } label: {
           Label("Start", systemImage: "record.circle")
@@ -256,9 +282,10 @@ private struct CapturePillView: View {
 
   var body: some View {
     HStack(spacing: 10) {
-      if session.state == .finishing {
+      if session.state == .finishing || session.state == .tellingSpeakersApart {
         ProgressView().controlSize(.small)
-        Text("Transcribing the end…")
+        Text(
+          session.state == .finishing ? "Transcribing the end…" : "Telling speakers apart…")
         Spacer(minLength: 0)
       } else {
         Circle()
