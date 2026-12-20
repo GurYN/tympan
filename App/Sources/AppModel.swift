@@ -45,6 +45,7 @@ final class AppModel {
   let history: HistoryCenter
   let files: FileTranscriptionCenter
   let capture: CaptureSession
+  let updates: UpdateChecker
   /// Opens one of the app's windows; set by the menu bar label, the only view alive from launch.
   @ObservationIgnored var openWindow: (String) -> Void = { _ in }
 
@@ -75,7 +76,9 @@ final class AppModel {
     files = FileTranscriptionCenter(
       models: models, history: history, queue: queue, speakers: speakers)
     capture = CaptureSession(models: models, history: history, queue: queue, speakers: speakers)
+    updates = UpdateChecker(settings: settings)
     registerShortcuts()
+    updates.start()
     capture.onFinished = { [weak self] name, duration, transcript, entry in
       self?.showCapture(name: name, duration: duration, transcript: transcript, entry: entry)
     }

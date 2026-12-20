@@ -2,9 +2,9 @@
 
 Local speech-to-text for the Mac. Tympan turns speech into text with the Phonon-2.5 model running
 on the Apple Neural Engine. No audio or text leaves the machine; the network is only used to
-download the model.
+download the models and to look for a new version.
 
-![The main window of Tympan: the history on the left, a transcription on the right](docs/images/main-window.png)
+![The main window of Tympan: the history on the left, a meeting transcript with its speakers named, and a player under it](docs/images/main-window.png)
 
 - **Dictation anywhere.** Hold a global shortcut, speak, release: the text is pasted at the cursor
   of the active application.
@@ -12,6 +12,8 @@ download the model.
   SubRip, WebVTT or JSON.
 - **Other applications.** Tympan records the sound of an application, or of the whole system, and
   transcribes it.
+- **Speakers.** In a file or a recording, Tympan tells the speakers apart. Name them, correct a
+  passage, and listen to the recording again while the transcript follows.
 - **History.** Every transcription is kept on the Mac, with full-text search.
 - **25 European languages**, recognised as you speak.
 - **Command line.** The `tympan` tool transcribes files too.
@@ -34,9 +36,20 @@ until then: a preparation interrupted by quitting starts over at the next launch
 
 ## Privacy
 
-Speech is recognised on the Mac. Tympan has no account, no telemetry and no server: the only
-network requests it makes download the model from Hugging Face, and every file is checked against
-its checksum. The history is a file on the Mac, readable by its owner only, and can be turned off.
+Speech is recognised on the Mac. Tympan has no account, no telemetry and no server. It makes
+three kinds of network requests, and none of them carries anything you said:
+
+- the speech model is downloaded from Hugging Face at first launch, and every file is checked
+  against its checksum;
+- the speaker models (about 20 MB) are downloaded from Hugging Face the first time speakers are
+  told apart, at a fixed revision, and checked the same way;
+- once a day, Tympan reads the current version number from `tympan.vincidev.com/latest.json`, to
+  say when a new version exists. Nothing is sent, nothing is installed by itself, and Settings
+  turns it off.
+
+The history is a file on the Mac, readable by its owner only, and can be turned off. Sound is
+thrown away once transcribed, except when speakers are told apart: the recording then stays
+beside the history, readable by its owner only, and is deleted with its transcript.
 
 ## Building from source
 
@@ -91,6 +104,14 @@ records its sound. The applications that are playing sound at that moment come f
 the bottom of the screen shows the recording and carries a Stop button. The speech is transcribed
 while it is recorded; on Stop the transcript opens in the main window and joins the history. Only
 sound is recorded, never the image, and Tympan's own sound is left out.
+
+"Tell speakers apart", offered when a recording starts and when files are chosen, says who talks
+once the transcription is done. The voices are numbered; the Speakers panel of the main window
+names them and merges two that are one person, and a click on a speaker's name in the transcript
+gives the passage to someone else. Short replies of a second or less are sometimes given to the
+previous speaker, which is what the corrections are for. The recording is kept, as a small AAC
+file in `~/Library/Application Support/Tympan/audio/`, so that the player under the transcript
+can play it back, from half to twice the speed, while the line being heard is lit.
 
 Settings also offers Phonon-2.5 English, an English-only model downloaded on demand, and can
 unload the model after a time without use.

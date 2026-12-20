@@ -139,6 +139,26 @@ struct SettingsView: View {
       }
 
       Section {
+        Toggle("Check for updates", isOn: $model.settings.checksForUpdates)
+          .onChange(of: model.settings.checksForUpdates) { model.updates.start() }
+        LabeledContent(updateStatus) {
+          if model.updates.availableVersion != nil {
+            Button("Download…") { model.updates.openDownloadPage() }
+          } else {
+            Button("Check Now") { Task { await model.updates.check() } }
+              .disabled(model.updates.state == .checking)
+          }
+        }
+      } header: {
+        Text("Updates")
+      } footer: {
+        Text(
+          "Once a day, Tympan reads the current version number from tympan.vincidev.com. "
+            + "Nothing is sent, and a new version is never installed by itself."
+        )
+      }
+
+      Section {
         LabeledContent("Welcome window") {
           Button("Show Again") {
             model.openWindow(WindowID.onboarding)
@@ -150,6 +170,16 @@ struct SettingsView: View {
     .settingsPage()
     .task(id: model.history.revision) {
       storage = await Self.measureStorage()
+    }
+  }
+
+  private var updateStatus: String {
+    switch model.updates.state {
+    case .unknown: "Tympan \(UpdateChecker.installedVersion)"
+    case .checking: "Checking…"
+    case .upToDate: "Tympan \(UpdateChecker.installedVersion) is up to date"
+    case .available(let version): "Version \(version) is available"
+    case .failed: "The website could not be reached"
     }
   }
 

@@ -105,6 +105,7 @@ final class AppSettings {
     static let onboardingCompleted = "onboardingCompleted"
     static let dockIcon = "dockIcon"
     static let tellsSpeakersApart = "tellsSpeakersApart"
+    static let checksForUpdates = "checksForUpdates"
   }
 
   @ObservationIgnored private let defaults: UserDefaults
@@ -156,6 +157,10 @@ final class AppSettings {
   var tellsSpeakersApart: Bool {
     didSet { defaults.set(tellsSpeakersApart, forKey: Key.tellsSpeakersApart) }
   }
+  /// Asks the website once a day whether a more recent version exists.
+  var checksForUpdates: Bool {
+    didSet { defaults.set(checksForUpdates, forKey: Key.checksForUpdates) }
+  }
   /// Set when the system refuses to change the login item.
   var launchAtLoginError: String?
 
@@ -163,6 +168,7 @@ final class AppSettings {
     self.defaults = defaults
     defaults.register(defaults: [
       Key.soundsEnabled: true, Key.overlayEnabled: true, Key.historyKeepsDictations: true,
+      Key.checksForUpdates: true,
     ])
     dictationMode =
       defaults.string(forKey: Key.dictationMode).flatMap(DictationMode.init) ?? .hold
@@ -181,6 +187,7 @@ final class AppSettings {
     onboardingCompleted = defaults.bool(forKey: Key.onboardingCompleted)
     dockIcon = defaults.string(forKey: Key.dockIcon).flatMap(DockIcon.init) ?? .whenWindowOpen
     tellsSpeakersApart = defaults.bool(forKey: Key.tellsSpeakersApart)
+    checksForUpdates = defaults.bool(forKey: Key.checksForUpdates)
   }
 
   var launchAtLogin: Bool {

@@ -132,6 +132,10 @@ struct MenuContent: View {
       Text(notice)
       Divider()
     }
+    if let version = model.updates.availableVersion {
+      Button("Version \(version) Is Available…") { model.updates.openDownloadPage() }
+      Divider()
+    }
 
     Button(model.status == .listening ? "Stop Dictation" : "Start Dictation") {
       model.toggleDictation()
