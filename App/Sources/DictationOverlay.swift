@@ -12,19 +12,42 @@ final class DictationOverlay {
 
   init(model: AppModel) {
     self.model = model
+    NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.followDesktop() }
+    }
   }
 
   func show() {
-    let panel = panel ?? makePanel()
-    self.panel = panel
+    var panel = panel ?? makePanel()
+    let wasVisible = panel.isVisible
     place(panel)
-    guard !panel.isVisible else { return }
-    panel.alphaValue = 0
+    if !wasVisible { panel.alphaValue = 0 }
     panel.orderFrontRegardless()
+    var fadesIn = !wasVisible
+    if !panel.isOnActiveSpace {
+      // macOS can keep a panel on the desktop it first showed on, whatever its collection
+      // behavior says: a new panel shows on the desktop in use.
+      panel.orderOut(nil)
+      panel = makePanel()
+      place(panel)
+      panel.alphaValue = 0
+      panel.orderFrontRegardless()
+      fadesIn = true
+    }
+    self.panel = panel
+    guard fadesIn else { return }
     NSAnimationContext.runAnimationGroup { context in
       context.duration = 0.15
       panel.animator().alphaValue = 1
     }
+  }
+
+  /// Brings a pill that is showing along when the user changes desktop.
+  private func followDesktop() {
+    guard let panel, panel.isVisible, !panel.isOnActiveSpace else { return }
+    show()
   }
 
   func hide() {

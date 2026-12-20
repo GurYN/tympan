@@ -188,6 +188,11 @@ final class CapturePill {
 
   init(model: AppModel) {
     self.model = model
+    NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.followDesktop() }
+    }
   }
 
   func show() {
@@ -199,8 +204,27 @@ final class CapturePill {
       panel.setFrameOrigin(
         NSPoint(x: area.midX - CapturePillView.size.width / 2, y: area.minY + 56))
     }
+    present(panel)
+  }
+
+  /// Shows the panel on the desktop in use.
+  private func present(_ panel: NSPanel) {
     panel.alphaValue = 1
     panel.orderFrontRegardless()
+    guard !panel.isOnActiveSpace else { return }
+    // macOS can keep a panel on the desktop it first showed on, whatever its collection
+    // behavior says: a new panel, at the same place, shows on the desktop in use.
+    panel.orderOut(nil)
+    let fresh = makePanel()
+    fresh.setFrameOrigin(panel.frame.origin)
+    self.panel = fresh
+    fresh.orderFrontRegardless()
+  }
+
+  /// Brings the pill along when the user changes desktop, where they left it.
+  private func followDesktop() {
+    guard let panel, panel.isVisible, !panel.isOnActiveSpace else { return }
+    present(panel)
   }
 
   func hide() {
