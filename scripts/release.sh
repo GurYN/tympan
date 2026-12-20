@@ -14,6 +14,8 @@
 #   Tympan-<version>.dmg   the disk image
 #   Tympan.dmg             the same image under the name the website's permanent link expects
 #   latest.json            version, build, date, size, checksum and address, for the website
+#   Tympan-<version>.dSYM.zip   the names of the app's functions, to read a crash report of this
+#                          version; kept here, never published
 #
 # PROFILE is a keychain profile made once with:
 #   xcrun notarytool store-credentials PROFILE --apple-id ... --team-id ...
@@ -123,6 +125,13 @@ else
   state="Signed, not notarized"
 fi
 
+# The app is stripped of the names of its functions: they are kept beside the image, since a
+# crash report of this version cannot be read without them.
+symbols="$build/Build/Products/Release/Tympan.app.dSYM"
+[ -d "$symbols" ] || { echo "No dSYM beside the app." >&2; exit 1; }
+rm -f "dist/Tympan-$version.dSYM.zip"
+ditto -c -k --keepParent "$symbols" "dist/Tympan-$version.dSYM.zip"
+
 # The image under its permanent name, and what the website says about it.
 cp "$image" dist/Tympan.dmg
 size="$(stat -f %z dist/Tympan.dmg)"
@@ -142,7 +151,7 @@ cat >dist/latest.json <<EOF
 EOF
 
 echo "$state: $image (build $number)"
-echo "Also in dist/: Tympan.dmg, latest.json"
+echo "Also in dist/: Tympan.dmg, latest.json, Tympan-$version.dSYM.zip"
 
 if [ -n "$site" ]; then
   cp dist/latest.json "$site/latest.json"

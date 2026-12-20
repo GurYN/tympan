@@ -207,10 +207,15 @@ warns on any other. `--notarize` sends the image to Apple's notary service, with
 profile made once with `xcrun notarytool store-credentials`. Only a notarized image installs
 without a warning.
 
-Every form leaves three files in `dist/`: `Tympan-<version>.dmg`, the same image as `Tympan.dmg`,
-the name the permanent download link expects, and `latest.json`, which tells the website the
-version, the build, the size and the checksum. `--site DIR` copies `latest.json` into the
-website's folder.
+Every form leaves four files in `dist/`: `Tympan-<version>.dmg`, the same image as `Tympan.dmg`,
+the name the permanent download link expects, `latest.json`, which tells the website the
+version, the build, the size and the checksum, and `Tympan-<version>.dSYM.zip`. `--site DIR`
+copies `latest.json` into the website's folder.
+
+A release does not carry the names of its functions, which halves its size. The dSYM archive
+holds them: keep it, since a crash report of that version cannot be read without it. It is not
+part of the GitHub release. The running app also reads `latest.json` from the website to say
+when a new version exists, so the website is updated only once the release is public.
 
 `--publish` creates the release `v<version>` with `Tympan.dmg`. It asks for a clean working tree
 on the commit of `origin/main`, and refuses a version that already has a release: raise
