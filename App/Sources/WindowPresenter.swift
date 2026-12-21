@@ -90,3 +90,49 @@ extension View {
     background(PresentedWindow())
   }
 }
+
+/// Tells whether the window of a view can be seen: false once it is closed, minimized or fully
+/// covered, so that what only matters on screen, such as a clock, stops while nobody looks.
+private struct WindowVisibility: NSViewRepresentable {
+  @Binding var isVisible: Bool
+
+  final class Probe: NSView {
+    var report: (Bool) -> Void = { _ in }
+    private var observer: NSObjectProtocol?
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if let observer { NotificationCenter.default.removeObserver(observer) }
+      observer = nil
+      guard let window else { return report(false) }
+      observer = NotificationCenter.default.addObserver(
+        forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated { self?.tell() }
+      }
+      tell()
+    }
+
+    private func tell() {
+      report(window?.occlusionState.contains(.visible) ?? false)
+    }
+  }
+
+  func makeNSView(context: Context) -> Probe {
+    let probe = Probe()
+    probe.report = { visible in
+      // Outside the update of the view that is being made.
+      DispatchQueue.main.async { if isVisible != visible { isVisible = visible } }
+    }
+    return probe
+  }
+
+  func updateNSView(_ view: Probe, context: Context) {}
+}
+
+extension View {
+  /// Follows whether the window of this view can be seen.
+  func windowVisibility(_ isVisible: Binding<Bool>) -> some View {
+    background(WindowVisibility(isVisible: isVisible))
+  }
+}

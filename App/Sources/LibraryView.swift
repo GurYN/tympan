@@ -20,6 +20,7 @@ struct LibraryView: View {
   @State private var didCopy = false
   @State private var showsSpeakers = true
   @State private var player = TranscriptPlayer()
+  @State private var isOnScreen = false
 
   private var files: FileTranscriptionCenter { model.files }
   private var history: HistoryCenter { model.history }
@@ -51,6 +52,7 @@ struct LibraryView: View {
     .foregroundStyle(Theme.text)
     .tint(Theme.accent)
     .background(ThemedWindow())
+    .windowVisibility($isOnScreen)
     .preferredColorScheme(.dark)
     .frame(minWidth: 820, minHeight: 500)
     .overlay {
@@ -182,7 +184,7 @@ struct LibraryView: View {
             if !summaries.isEmpty {
               sectionTitle("History")
               ForEach(summaries) { summary in
-                row(.entry(summary.id)) { SummaryRow(summary: summary) }
+                row(.entry(summary.id)) { SummaryRow(summary: summary, isOnScreen: isOnScreen) }
                   .contextMenu {
                     Button("Delete", role: .destructive) { history.delete(id: summary.id) }
                   }
@@ -611,6 +613,15 @@ private struct JobRow: View {
 /// A history entry.
 private struct SummaryRow: View {
   let summary: HistorySummary
+  /// Whether the window can be seen: the date only follows the clock while it can.
+  let isOnScreen: Bool
+
+  private var date: some View {
+    Text(summary.date.formatted(.relative(presentation: .named)))
+      .font(.system(size: 11))
+      .foregroundStyle(Theme.textTertiary)
+      .lineLimit(1)
+  }
 
   var body: some View {
     HStack(alignment: .top, spacing: 10) {
@@ -623,10 +634,15 @@ private struct SummaryRow: View {
             .lineLimit(1)
             .truncationMode(.middle)
           Spacer(minLength: 4)
-          Text(summary.date.formatted(.relative(presentation: .named)))
-            .font(.system(size: 11))
-            .foregroundStyle(Theme.textTertiary)
-            .lineLimit(1)
+          // "5 minutes ago" is only true for a minute: while the window can be seen the text is
+          // written again every minute, and once more each time the window comes back.
+          if isOnScreen {
+            TimelineView(.everyMinute) { _ in
+              date
+            }
+          } else {
+            date
+          }
         }
         Text(summary.preview)
           .font(.system(size: 12))
