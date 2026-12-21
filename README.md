@@ -125,6 +125,10 @@ DEVELOPMENT_TEAM = <your team identifier>
 CODE_SIGN_IDENTITY = Apple Development
 ```
 
+A debug build is a separate application, Tympan Dev (`com.vincidev.tympan.dev`), so that it can
+run beside an installed Tympan: it has its own permissions, settings and history
+(`~/Library/Application Support/Tympan Dev/`), and shares only the downloaded models.
+
 ## Command line
 
 ```bash

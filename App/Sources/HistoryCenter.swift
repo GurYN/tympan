@@ -22,10 +22,19 @@ final class HistoryCenter {
   @ObservationIgnored private let log = Logger(
     subsystem: "com.vincidev.tympan", category: "history")
 
-  // TYMPAN_HISTORY_PATH points the app at another history file, for demonstrations.
-  private static var historyURL: URL {
-    ProcessInfo.processInfo.environment["TYMPAN_HISTORY_PATH"].map { URL(fileURLWithPath: $0) }
-      ?? HistoryStore.defaultURL
+  /// The history file. TYMPAN_HISTORY_PATH points the app at another one, for demonstrations.
+  /// A debug build keeps its own, in `Tympan Dev`, so that a format still being worked on never
+  /// reaches the history of the installed app, and the two never write the same file.
+  nonisolated static var historyURL: URL {
+    if let path = ProcessInfo.processInfo.environment["TYMPAN_HISTORY_PATH"] {
+      return URL(fileURLWithPath: path)
+    }
+    #if DEBUG
+      return HistoryStore.defaultURL.deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Tympan Dev/history.sqlite")
+    #else
+      return HistoryStore.defaultURL
+    #endif
   }
 
   init(settings: AppSettings) {
@@ -33,7 +42,6 @@ final class HistoryCenter {
     audioDirectory = Self.historyURL.deletingLastPathComponent()
       .appendingPathComponent("audio", isDirectory: true)
     do {
-      // TYMPAN_HISTORY_PATH points the app at another history file, for demonstrations.
       store = try HistoryStore(url: Self.historyURL)
     } catch {
       store = nil

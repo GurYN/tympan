@@ -221,8 +221,9 @@ struct SettingsView: View {
       {
         while let file = files.nextObject() as? URL { models += size(of: file) }
       }
+      let path = HistoryCenter.historyURL.path
       let history = ["", "-wal", "-shm"].reduce(Int64(0)) {
-        $0 + size(of: URL(fileURLWithPath: HistoryStore.defaultURL.path + $1))
+        $0 + size(of: URL(fileURLWithPath: path + $1))
       }
       return (models, history)
     }.value
