@@ -15,7 +15,8 @@ download the models and to look for a new version.
 - **Speakers.** In a file or a recording, Tympan tells the speakers apart. Name them, correct a
   passage, and listen to the recording again while the transcript follows.
 - **Glossary.** Names, acronyms and words of your trade are written your way.
-- **History.** Every transcription is kept on the Mac, with full-text search.
+- **History.** Every transcription is kept on the Mac, with full-text search, under a title
+  you can change.
 - **25 European languages**, recognised as you speak.
 - **Command line.** The `tympan` tool transcribes files too.
 

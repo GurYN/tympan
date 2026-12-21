@@ -47,6 +47,20 @@ import TympanCore
     #expect(try store.count() == 1)
   }
 
+  @Test func aRenamedEntryIsFoundByItsNewTitleOnly() throws {
+    let store = try HistoryStore()
+    let id = try store.add(
+      source: .file, sourceName: "réunion.m4a", duration: 3, transcript: transcript("Bonjour"))
+
+    try store.rename(id: id, to: "  Comité de pilotage \n")
+
+    let entry = try #require(try store.entry(id: id))
+    #expect(entry.sourceName == "Comité de pilotage")
+    #expect(entry.transcript == transcript("Bonjour"))
+    #expect(try store.summaries(matching: "pilotage").map(\.id) == [id])
+    #expect(try store.summaries(matching: "réunion").isEmpty)
+  }
+
   @Test func theFileIsReadableByItsOwnerOnly() throws {
     let folder = FileManager.default.temporaryDirectory
       .appendingPathComponent("tympan-history-\(UUID().uuidString)")

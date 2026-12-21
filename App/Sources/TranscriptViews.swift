@@ -60,7 +60,12 @@ enum FilePanels {
   /// Asks where to save the transcript in this format, and writes it (F2.5).
   static func export(_ transcript: Transcript, as format: ExportFormat, suggestedName: String) {
     let panel = NSSavePanel()
-    let base = (suggestedName as NSString).deletingPathExtension
+    // Only the extension of a sound file is left out: a title such as "Standup 12.03",
+    // given by the user, is kept whole.
+    let name = suggestedName as NSString
+    let base =
+      AudioFileReader.supportedExtensions.contains(name.pathExtension.lowercased())
+      ? name.deletingPathExtension : suggestedName
     panel.nameFieldStringValue = "\(base.isEmpty ? "transcript" : base).\(format.rawValue)"
     panel.canCreateDirectories = true
     NSApp.activate(ignoringOtherApps: true)

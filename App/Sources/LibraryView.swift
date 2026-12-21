@@ -21,6 +21,27 @@ struct LibraryView: View {
   @State private var showsSpeakers = true
   @State private var player = TranscriptPlayer()
   @State private var isOnScreen = false
+  /// The title being typed, if any. It lives here, not in the title's own view, so that
+  /// choosing another entry keeps what was typed, under the entry it was typed for.
+  @State private var renaming: Renaming?
+
+  private struct Renaming {
+    var id: Int64
+    var original: String
+    var draft: String
+  }
+
+  private func startRenaming(_ id: Int64, title: String) {
+    keepRenaming()
+    renaming = Renaming(id: id, original: title, draft: title)
+  }
+
+  private func keepRenaming() {
+    guard let typed = renaming else { return }
+    renaming = nil
+    let name = typed.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    if name != typed.original { history.rename(id: typed.id, to: name) }
+  }
 
   private var files: FileTranscriptionCenter { model.files }
   private var history: HistoryCenter { model.history }
@@ -186,6 +207,12 @@ struct LibraryView: View {
               ForEach(summaries) { summary in
                 row(.entry(summary.id)) { SummaryRow(summary: summary, isOnScreen: isOnScreen) }
                   .contextMenu {
+                    Button("Rename") {
+                      startRenaming(
+                        summary.id,
+                        title: Self.title(source: summary.source, name: summary.sourceName))
+                      files.selection = .entry(summary.id)
+                    }
                     Button("Delete", role: .destructive) { history.delete(id: summary.id) }
                   }
               }
@@ -195,6 +222,8 @@ struct LibraryView: View {
           .padding(.bottom, 12)
         }
         .onChange(of: files.selection) { _, selection in
+          // A title typed for another entry is kept before this one shows.
+          if let typed = renaming, selection != .entry(typed.id) { keepRenaming() }
           if let selection { withAnimation { proxy.scrollTo(selection) } }
         }
       }
@@ -398,13 +427,19 @@ struct LibraryView: View {
         // A dictation is one voice: its text stays as it was said.
         onEdit: entry.source == .dictation && entry.transcript.speakers.isEmpty
           ? nil : { history.update(id: entry.id, transcript: $0) },
+        rename: TitleEditing(
+          draft: renaming?.id == entry.id
+            ? Binding(get: { renaming?.draft ?? "" }, set: { renaming?.draft = $0 }) : nil,
+          start: {
+            startRenaming(
+              entry.id, title: Self.title(source: entry.source, name: entry.sourceName))
+          },
+          keep: keepRenaming,
+          cancel: { renaming = nil }),
         onAddTerm: { term, heard, corrects in
           model.settings.glossary.add(term: term, heardAs: heard)
           guard corrects else { return }
-          let glossary = Glossary(model.settings.glossary)
-          var written = glossary.apply(to: entry.transcript)
-          // An entry without words only has its text.
-          if entry.transcript.words.isEmpty { written.text = glossary.apply(to: written.text) }
+          let written = Glossary(model.settings.glossary).apply(to: entry.transcript)
           if written != entry.transcript { history.update(id: entry.id, transcript: written) }
         })
     } else if let job = files.selectedJob {
@@ -460,13 +495,18 @@ struct LibraryView: View {
   private func transcript(
     _ transcript: Transcript, title: String, source: HistorySource?,
     chips: [(text: String, symbol: String)], onEdit: ((Transcript) -> Void)? = nil,
+    rename: TitleEditing? = nil,
     onAddTerm: ((String, String, Bool) -> Void)? = nil
   ) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: 10) {
-        Text(title)
-          .font(.system(size: 22, weight: .bold))
-          .lineLimit(2)
+        if let rename {
+          EditableTitle(title: title, editing: rename)
+        } else {
+          Text(title)
+            .font(.system(size: 22, weight: .bold))
+            .lineLimit(2)
+        }
         HStack(spacing: 6) {
           if let source {
             Chip(
@@ -618,6 +658,60 @@ private struct JobRow: View {
         .font(.system(size: 12))
         .foregroundStyle(Theme.textSecondary)
       }
+    }
+  }
+}
+
+/// What the title of an entry needs to be renamed: the text being typed, nil when it is not,
+/// and what starts, keeps or gives up the typing.
+struct TitleEditing {
+  var draft: Binding<String>?
+  var start: () -> Void
+  var keep: () -> Void
+  var cancel: () -> Void
+}
+
+/// The title of a history entry: a click turns it into a field. Return, leaving the field or
+/// choosing another entry keeps what was typed; Escape leaves the title as it was. An empty
+/// title brings back the name of its kind, such as "Dictation".
+private struct EditableTitle: View {
+  let title: String
+  let editing: TitleEditing
+  @State private var isHovered = false
+  @FocusState private var isFocused: Bool
+
+  var body: some View {
+    if let draft = editing.draft {
+      TextField("Title", text: draft)
+        .labelsHidden()
+        .textFieldStyle(.plain)
+        .font(.system(size: 22, weight: .bold))
+        .focused($isFocused)
+        .onSubmit(editing.keep)
+        .onExitCommand(perform: editing.cancel)
+        .onChange(of: isFocused) { if !isFocused { editing.keep() } }
+        .onAppear { isFocused = true }
+    } else {
+      Button(action: editing.start) {
+        HStack(alignment: .center, spacing: 10) {
+          Text(title)
+            .font(.system(size: 22, weight: .bold))
+            .lineLimit(2)
+            .multilineTextAlignment(.leading)
+          // The same small square as the buttons of the bar above.
+          Image(systemName: "pencil")
+            .font(.system(size: 12, weight: .bold))
+            .foregroundStyle(Theme.text)
+            .frame(width: 26, height: 26)
+            .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.stroke))
+            .opacity(isHovered ? 1 : 0)
+        }
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .onHover { isHovered = $0 }
+      .help("Rename")
     }
   }
 }

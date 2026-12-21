@@ -177,6 +177,17 @@ public final class HistoryStore: Sendable {
     }
   }
 
+  /// Gives an entry another title. An empty one brings back the name of its kind.
+  public func rename(id: Int64, to name: String) throws(HistoryError) {
+    try perform { database in
+      try database.write { db in
+        try db.execute(
+          sql: "UPDATE entry SET sourceName = ? WHERE id = ?",
+          arguments: [name.trimmingCharacters(in: .whitespacesAndNewlines), id])
+      }
+    }
+  }
+
   private static func json(_ names: [Int: String]) throws -> String {
     String(decoding: try JSONEncoder().encode(names), as: UTF8.self)
   }

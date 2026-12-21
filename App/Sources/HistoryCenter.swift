@@ -147,6 +147,10 @@ final class HistoryCenter {
     run { try $0.update(id: id, transcript: transcript) }
   }
 
+  func rename(id: Int64, to name: String) {
+    run { try $0.rename(id: id, to: name) }
+  }
+
   func delete(id: Int64) {
     run { try $0.delete(id: id) }
     removeOrphanAudio()
