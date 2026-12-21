@@ -215,16 +215,22 @@ final class AppModel {
 
   // MARK: Dictation
 
-  func toggleDictation() {
+  /// True while a dictation started from the menu is listening: no key is held to end it, so
+  /// the pill on screen carries a Stop button.
+  private(set) var dictationShowsStop = false
+
+  /// - Parameter fromMenu: Started with the pointer, and so ended with it.
+  func toggleDictation(fromMenu: Bool = false) {
     if status == .listening {
       endDictation()
     } else {
-      beginDictation()
+      beginDictation(showsStop: fromMenu)
     }
   }
 
-  func beginDictation() {
+  func beginDictation(showsStop: Bool = false) {
     guard status != .listening, status != .transcribing else { return }
+    dictationShowsStop = showsStop
     guard models.canTranscribe else {
       status = .error(Self.modelNotReady)
       return
@@ -266,6 +272,7 @@ final class AppModel {
     case .transcribing:
       if settings.overlayEnabled { overlay.show() }
     case .idle, .error:
+      dictationShowsStop = false
       overlay.hide()
     }
   }

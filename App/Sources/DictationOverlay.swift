@@ -3,8 +3,9 @@ import SwiftUI
 
 /// A small pill at the bottom of the screen while Tympan listens or transcribes.
 ///
-/// It never takes the focus and lets clicks through: the text still goes to the application
-/// the user is dictating into.
+/// It never takes the focus: the text still goes to the application the user is dictating
+/// into. It lets clicks through, except when the dictation was started from the menu: the pill
+/// then has a Stop button, as no key is held to end it.
 @MainActor
 final class DictationOverlay {
   private let model: AppModel
@@ -22,6 +23,7 @@ final class DictationOverlay {
   func show() {
     var panel = panel ?? makePanel()
     let wasVisible = panel.isVisible
+    panel.ignoresMouseEvents = !takesClicks
     place(panel)
     if !wasVisible { panel.alphaValue = 0 }
     panel.orderFrontRegardless()
@@ -31,6 +33,7 @@ final class DictationOverlay {
       // behavior says: a new panel shows on the desktop in use.
       panel.orderOut(nil)
       panel = makePanel()
+      panel.ignoresMouseEvents = !takesClicks
       place(panel)
       panel.alphaValue = 0
       panel.orderFrontRegardless()
@@ -42,6 +45,11 @@ final class DictationOverlay {
       context.duration = 0.15
       panel.animator().alphaValue = 1
     }
+  }
+
+  /// Only while its Stop button shows: once transcribing, clicks go through again.
+  private var takesClicks: Bool {
+    model.dictationShowsStop && model.status == .listening
   }
 
   /// Brings a pill that is showing along when the user changes desktop.
@@ -93,7 +101,7 @@ final class DictationOverlay {
 }
 
 private struct OverlayView: View {
-  static let size = CGSize(width: 220, height: 64)
+  static let size = CGSize(width: 300, height: 64)
 
   let model: AppModel
 
@@ -107,6 +115,18 @@ private struct OverlayView: View {
         Text("Transcribing…")
       default:
         LevelBars(levels: model.audioLevels)
+        if model.dictationShowsStop {
+          Button {
+            model.endDictation()
+          } label: {
+            Label("Stop", systemImage: "stop.fill")
+              .padding(.horizontal, 10)
+              .padding(.vertical, 5)
+              .background(.white.opacity(0.18), in: Capsule())
+          }
+          .buttonStyle(.plain)
+          .help("Stop and insert the text")
+        }
       }
     }
     .font(.callout.weight(.medium))
@@ -118,7 +138,8 @@ private struct OverlayView: View {
     .shadow(color: .black.opacity(0.3), radius: 10, y: 4)
     .frame(width: Self.size.width, height: Self.size.height)
     .environment(\.colorScheme, .dark)
-    .accessibilityElement(children: .ignore)
+    // One element that says the state, unless there is a button to reach.
+    .accessibilityElement(children: model.dictationShowsStop ? .contain : .ignore)
     .accessibilityLabel(model.statusDescription)
   }
 }

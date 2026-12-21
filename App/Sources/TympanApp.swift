@@ -138,7 +138,7 @@ struct MenuContent: View {
     }
 
     Button(model.status == .listening ? "Stop Dictation" : "Start Dictation") {
-      model.toggleDictation()
+      model.toggleDictation(fromMenu: true)
     }
     .disabled(!model.canToggleDictation)
 
