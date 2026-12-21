@@ -2,6 +2,7 @@ import Foundation
 import KeyboardShortcuts
 import Observation
 import ServiceManagement
+import TympanCore
 import TympanEngine
 
 extension KeyboardShortcuts.Name {
@@ -106,6 +107,7 @@ final class AppSettings {
     static let dockIcon = "dockIcon"
     static let tellsSpeakersApart = "tellsSpeakersApart"
     static let checksForUpdates = "checksForUpdates"
+    static let glossary = "glossary"
   }
 
   @ObservationIgnored private let defaults: UserDefaults
@@ -161,6 +163,10 @@ final class AppSettings {
   var checksForUpdates: Bool {
     didSet { defaults.set(checksForUpdates, forKey: Key.checksForUpdates) }
   }
+  /// The terms written the user's way in every transcript, kept as JSON.
+  var glossary: [GlossaryEntry] {
+    didSet { defaults.set(try? JSONEncoder().encode(glossary), forKey: Key.glossary) }
+  }
   /// Set when the system refuses to change the login item.
   var launchAtLoginError: String?
 
@@ -188,6 +194,10 @@ final class AppSettings {
     dockIcon = defaults.string(forKey: Key.dockIcon).flatMap(DockIcon.init) ?? .whenWindowOpen
     tellsSpeakersApart = defaults.bool(forKey: Key.tellsSpeakersApart)
     checksForUpdates = defaults.bool(forKey: Key.checksForUpdates)
+    glossary =
+      defaults.data(forKey: Key.glossary).flatMap {
+        try? JSONDecoder().decode([GlossaryEntry].self, from: $0)
+      } ?? []
   }
 
   var launchAtLogin: Bool {

@@ -14,6 +14,7 @@ download the models and to look for a new version.
   transcribes it.
 - **Speakers.** In a file or a recording, Tympan tells the speakers apart. Name them, correct a
   passage, and listen to the recording again while the transcript follows.
+- **Glossary.** Names, acronyms and words of your trade are written your way.
 - **History.** Every transcription is kept on the Mac, with full-text search.
 - **25 European languages**, recognised as you speak.
 - **Command line.** The `tympan` tool transcribes files too.
@@ -112,6 +113,14 @@ gives the passage to someone else. Short replies of a second or less are sometim
 previous speaker, which is what the corrections are for. The recording is kept, as a small AAC
 file in `~/Library/Application Support/Tympan/audio/`, so that the player under the transcript
 can play it back, from half to twice the speed, while the line being heard is lit.
+
+The Glossary tab of Settings lists the terms to write your way, such as "Kubernetes" or "PRD".
+The model takes no hint about the words to expect, so the glossary corrects what it wrote, in
+dictations, files and recordings alike: a term is recognised whatever its case, an acronym also
+letter by letter, and each term can list what the model writes instead when it hears it ("cube
+and at ease"). Whole words only, compared without case, accents or punctuation. In the
+history, the book button of a line, or a right click, adds a term from the words that came out
+wrong, and corrects that transcript.
 
 Settings also offers Phonon-2.5 English, an English-only model downloaded on demand, and can
 unload the model after a time without use.

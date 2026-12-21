@@ -58,13 +58,15 @@ final class FileTranscriptionCenter {
   @ObservationIgnored private let history: HistoryCenter
   @ObservationIgnored private let queue: TranscriptionQueue
   @ObservationIgnored private let speakers: SpeakerLabeler
+  @ObservationIgnored private let settings: AppSettings
   @ObservationIgnored private var running: (id: FileJob.ID, task: Task<Void, Never>)?
   @ObservationIgnored private let log = Logger(subsystem: "com.vincidev.tympan", category: "files")
 
   init(
     models: ModelManager, history: HistoryCenter, queue: TranscriptionQueue,
-    speakers: SpeakerLabeler
+    speakers: SpeakerLabeler, settings: AppSettings
   ) {
+    self.settings = settings
     self.models = models
     self.history = history
     self.queue = queue
@@ -153,6 +155,7 @@ final class FileTranscriptionCenter {
         }
       }
       try Task.checkCancellation()
+      transcript = Glossary(settings.glossary).apply(to: transcript)
       // The speakers need the whole sound at once: the file is read a second time, which is
       // quick, rather than held in memory during the transcription.
       var samples: [Float]?

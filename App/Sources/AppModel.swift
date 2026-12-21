@@ -74,8 +74,9 @@ final class AppModel {
     self.history = history
     let speakers = SpeakerLabeler()
     files = FileTranscriptionCenter(
-      models: models, history: history, queue: queue, speakers: speakers)
-    capture = CaptureSession(models: models, history: history, queue: queue, speakers: speakers)
+      models: models, history: history, queue: queue, speakers: speakers, settings: settings)
+    capture = CaptureSession(
+      models: models, history: history, queue: queue, speakers: speakers, settings: settings)
     updates = UpdateChecker(settings: settings)
     registerShortcuts()
     updates.start()
@@ -336,10 +337,11 @@ final class AppModel {
       do {
         // Longer than the engine window: cut at silences, transcribed chunk by chunk, then
         // inserted in one go (F1.7).
-        let transcript = try await models.withEngine { engine in
+        let heard = try await models.withEngine { engine in
           let queued = QueuedEngine(engine, queue: self.queue, priority: .dictation)
           return try await ChunkedTranscriber(engine: queued).transcribe(samples)
         }
+        let transcript = Glossary(settings.glossary).apply(to: heard)
         let text = transcript.text
         let outcome = text.isEmpty ? nil : deliver(text)
         let delay = released.duration(to: .now)

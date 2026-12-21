@@ -397,7 +397,16 @@ struct LibraryView: View {
         ],
         // A dictation is one voice: its text stays as it was said.
         onEdit: entry.source == .dictation && entry.transcript.speakers.isEmpty
-          ? nil : { history.update(id: entry.id, transcript: $0) })
+          ? nil : { history.update(id: entry.id, transcript: $0) },
+        onAddTerm: { term, heard, corrects in
+          model.settings.glossary.add(term: term, heardAs: heard)
+          guard corrects else { return }
+          let glossary = Glossary(model.settings.glossary)
+          var written = glossary.apply(to: entry.transcript)
+          // An entry without words only has its text.
+          if entry.transcript.words.isEmpty { written.text = glossary.apply(to: written.text) }
+          if written != entry.transcript { history.update(id: entry.id, transcript: written) }
+        })
     } else if let job = files.selectedJob {
       jobDetail(job)
     } else {
@@ -450,7 +459,8 @@ struct LibraryView: View {
 
   private func transcript(
     _ transcript: Transcript, title: String, source: HistorySource?,
-    chips: [(text: String, symbol: String)], onEdit: ((Transcript) -> Void)? = nil
+    chips: [(text: String, symbol: String)], onEdit: ((Transcript) -> Void)? = nil,
+    onAddTerm: ((String, String, Bool) -> Void)? = nil
   ) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: 10) {
@@ -474,7 +484,9 @@ struct LibraryView: View {
       // Only a kept transcript has a recording to listen to.
       let listens = onEdit != nil && player.isAvailable
       HStack(spacing: 0) {
-        SegmentList(transcript: transcript, onEdit: onEdit, player: listens ? player : nil)
+        SegmentList(
+          transcript: transcript, onEdit: onEdit, player: listens ? player : nil,
+          onAddTerm: onAddTerm)
         if showsSpeakers, let onEdit, !transcript.speakers.isEmpty {
           Rectangle().fill(Theme.stroke).frame(width: 1)
           // A name being typed belongs to this transcript, not to the next one shown.

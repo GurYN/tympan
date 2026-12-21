@@ -14,6 +14,7 @@ struct SettingsView: View {
   private enum Page: String, CaseIterable, Identifiable {
     case general = "General"
     case dictation = "Dictation"
+    case glossary = "Glossary"
     case history = "History"
     case model = "Model"
 
@@ -23,6 +24,7 @@ struct SettingsView: View {
       switch self {
       case .general: "gearshape.fill"
       case .dictation: "mic.fill"
+      case .glossary: "character.book.closed.fill"
       case .history: "clock.fill"
       case .model: "cpu.fill"
       }
@@ -60,6 +62,7 @@ struct SettingsView: View {
       switch page {
       case .general: generalTab
       case .dictation: dictationTab
+      case .glossary: GlossarySettings(settings: model.settings)
       case .history: historyTab
       case .model: modelTab
       }
@@ -444,7 +447,7 @@ struct SettingsView: View {
 
 extension View {
   /// A settings tab: grouped form, as tall as its content.
-  fileprivate func settingsPage() -> some View {
+  func settingsPage() -> some View {
     formStyle(.grouped)
       .scrollContentBackground(.hidden)
       .fixedSize(horizontal: false, vertical: true)

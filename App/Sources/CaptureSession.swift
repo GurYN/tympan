@@ -56,6 +56,7 @@ final class CaptureSession {
   @ObservationIgnored private let history: HistoryCenter
   @ObservationIgnored private let queue: TranscriptionQueue
   @ObservationIgnored private let speakers: SpeakerLabeler
+  @ObservationIgnored private let settings: AppSettings
   /// The sound of the recording, kept only when the speakers are to be told apart.
   @ObservationIgnored private var keptSamples: [Float]?
   @ObservationIgnored private let capture = ApplicationAudioCapture()
@@ -66,8 +67,9 @@ final class CaptureSession {
 
   init(
     models: ModelManager, history: HistoryCenter, queue: TranscriptionQueue,
-    speakers: SpeakerLabeler
+    speakers: SpeakerLabeler, settings: AppSettings
   ) {
+    self.settings = settings
     self.models = models
     self.history = history
     self.queue = queue
@@ -185,6 +187,7 @@ final class CaptureSession {
       feed.finish()
     }
     await forwarding.value
+    transcript = Glossary(settings.glossary).apply(to: transcript)
 
     let samples = keptSamples
     keptSamples = nil

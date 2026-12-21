@@ -127,6 +127,10 @@ struct SegmentList: View {
   /// Set when the recording can be listened to: the segment being heard is lit and kept in
   /// view, and a click on a time plays from there.
   var player: TranscriptPlayer?
+  /// Called with a term, what was heard instead, and whether to correct this transcript too;
+  /// nil where the glossary cannot be reached.
+  var onAddTerm: ((_ term: String, _ heard: String, _ corrects: Bool) -> Void)?
+  @State private var picking: TermPick?
   @State private var segments: [Segment] = []
   /// The index, in the transcript's words, of the first word of each segment.
   @State private var firstWords: [Int] = []
@@ -170,12 +174,19 @@ struct SegmentList: View {
                 if copied == index { copied = nil }
               }
             },
+            addTerm: onAddTerm == nil
+              ? nil : { picking = TermPick(id: index, words: words(of: index)) },
             speakerChoices: {
               if isEditable { speakerChoices(fromWord: firstWords[index], current: speaker) }
             }
           )
           .id(index)
           .contextMenu {
+            if onAddTerm != nil {
+              Button("Add to Glossary…") {
+                picking = TermPick(id: index, words: words(of: index))
+              }
+            }
             if isEditable {
               Menu("Speaker From Here") {
                 speakerChoices(fromWord: firstWords[index], current: speaker)
@@ -191,6 +202,21 @@ struct SegmentList: View {
       (segments, firstWords) = Self.segments(of: transcript)
       copied = nil
     }
+    .sheet(item: $picking) { pick in
+      GlossarySheet(words: pick.words, canCorrect: true) { term, heard, corrects in
+        onAddTerm?(term, heard, corrects)
+      }
+    }
+  }
+
+  /// The words of a segment, as the transcript has them.
+  private func words(of index: Int) -> [String] {
+    guard firstWords.indices.contains(index) else {
+      return segments[index].text.split(whereSeparator: \.isWhitespace).map(String.init)
+    }
+    let end =
+      firstWords.indices.contains(index + 1) ? firstWords[index + 1] : transcript.words.count
+    return transcript.words[firstWords[index]..<end].map(\.text)
   }
 
   /// The other speakers, then someone new.
@@ -231,6 +257,8 @@ private struct SegmentRow<Choices: View>: View {
   let speakerName: String
   let isCopied: Bool
   let copy: () -> Void
+  /// Opens the glossary on the words of this segment; nil where there is no glossary.
+  let addTerm: (() -> Void)?
   @ViewBuilder let speakerChoices: () -> Choices
   @State private var isHovered = false
 
@@ -267,6 +295,16 @@ private struct SegmentRow<Choices: View>: View {
         }
         .buttonStyle(.plain)
         .help("Click to copy this segment")
+        if let addTerm {
+          Button(action: addTerm) {
+            Image(systemName: "character.book.closed")
+              .font(.system(size: 12))
+              .foregroundStyle(Theme.textSecondary)
+          }
+          .buttonStyle(.plain)
+          .opacity(isHovered ? 1 : 0)
+          .help("Add a word of this segment to the glossary")
+        }
       }
       .padding(.horizontal, 10)
       .padding(.vertical, 8)
