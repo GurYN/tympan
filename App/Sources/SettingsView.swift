@@ -69,6 +69,9 @@ struct SettingsView: View {
     }
     .frame(width: 540)
     .themedWindow()
+    .task(id: model.history.revision) {
+      storage = await Self.measureStorage()
+    }
     .task {
       while !Task.isCancelled {
         devices = AudioDevices.inputDevices()
@@ -90,6 +93,12 @@ struct SettingsView: View {
           ForEach(DockIcon.allCases) { Text($0.title).tag($0) }
         }
         .onChange(of: model.settings.dockIcon) { DockPresence.update() }
+        LabeledContent("Welcome window") {
+          Button("Show Again") {
+            model.openWindow(WindowID.onboarding)
+            WindowPresenter.bringForward()
+          }
+        }
       }
 
       Section {
@@ -129,18 +138,6 @@ struct SettingsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
       }
 
-      Section("Storage") {
-        LabeledContent("Speech models", value: Self.bytes(storage.models))
-        LabeledContent("History", value: Self.bytes(storage.history))
-        LabeledContent("") {
-          Button("Show in Finder") {
-            NSWorkspace.shared.activateFileViewerSelecting([
-              ModelLocation.modelsDirectory.deletingLastPathComponent()
-            ])
-          }
-        }
-      }
-
       Section {
         Toggle("Check for updates", isOn: $model.settings.checksForUpdates)
           .onChange(of: model.settings.checksForUpdates) { model.updates.start() }
@@ -159,21 +156,10 @@ struct SettingsView: View {
           "Once a day, Tympan reads the current version number from tympan.vincidev.com. "
             + "Nothing is sent, and a new version is never installed by itself."
         )
-      }
-
-      Section {
-        LabeledContent("Welcome window") {
-          Button("Show Again") {
-            model.openWindow(WindowID.onboarding)
-            WindowPresenter.bringForward()
-          }
-        }
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
     }
     .settingsPage()
-    .task(id: model.history.revision) {
-      storage = await Self.measureStorage()
-    }
   }
 
   private var updateStatus: String {
@@ -302,7 +288,7 @@ struct SettingsView: View {
         LabeledContent("Stored on this Mac") {
           // Read again whenever the history changes.
           let count = model.history.revision >= 0 ? model.history.count : 0
-          Text("\(count) transcription\(count == 1 ? "" : "s")")
+          Text("\(count) transcription\(count == 1 ? "" : "s"), \(Self.bytes(storage.history))")
         }
         Button("Delete All History…", role: .destructive) { isConfirmingDeleteAll = true }
           .disabled(model.history.count == 0)
@@ -342,6 +328,12 @@ struct SettingsView: View {
         Picker("Unload when unused", selection: $model.settings.unloadAfterMinutes) {
           Text("Never").tag(0)
           ForEach([5, 15, 30, 60], id: \.self) { Text("After \($0) minutes").tag($0) }
+        }
+        LabeledContent("Models on this Mac") {
+          Text(Self.bytes(storage.models))
+          Button("Show in Finder") {
+            NSWorkspace.shared.activateFileViewerSelecting([ModelLocation.modelsDirectory])
+          }
         }
       } footer: {
         Text(
