@@ -320,6 +320,9 @@ struct LibraryView: View {
   private func row(_ item: LibraryItem, @ViewBuilder content: () -> some View) -> some View {
     SelectableRow(isSelected: files.selection == item, content: content)
       .onTapGesture { files.selection = item }
+      // A tap gesture alone gives VoiceOver nothing to press.
+      .accessibilityAddTraits(.isButton)
+      .accessibilityAction { files.selection = item }
       .id(item)
   }
 
