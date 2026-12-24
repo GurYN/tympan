@@ -122,6 +122,23 @@ import Testing
     #expect(abs(Double(pass.startSample) / 16_000 - 3.3) < 0.1)
   }
 
+  @Test func stoppingReadsTheWordsStillInDoubt() throws {
+    var stream = LiveStream()
+    #expect(stream.finish() == nil)
+    stream.append(tone(1))
+    var next = stream.nextPass()
+    var pass = try #require(next)
+    #expect(stream.apply(words("Thank you"), to: pass).confirmed.isEmpty)
+    stream.append(tone(0.2))
+    // Stopped in the middle of the words: they are read once more, and kept.
+    next = stream.finish()
+    pass = try #require(next)
+    #expect(pass.isFinal)
+    let update = stream.apply(words("Thank you all."), to: pass)
+    #expect(update.confirmed.map(\.text) == ["Thank", "you", "all."])
+    #expect(stream.finish() == nil)
+  }
+
   @Test func theSoundOfWordsKeptIsLetGo() throws {
     var stream = LiveStream()
     let text = "one two three four five six seven eight nine ten eleven twelve thirteen"

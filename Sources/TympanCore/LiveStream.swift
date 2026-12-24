@@ -126,18 +126,32 @@ public struct LiveStream: Sendable {
         reset(to: end)
         return nil
       }
-      let count = min(
-        buffer.count, lastLoudEnd + samples(in: configuration.padSeconds) - bufferStart)
-      passedTo = bufferStart + count
-      return LivePass(
-        samples: Array(buffer[max(0, count - limit)..<count]),
-        startSample: bufferStart + max(0, count - limit), isFinal: true)
+      return lastPass(upTo: lastLoudEnd)
     }
     guard end - passedTo >= samples(in: configuration.stepSeconds) else { return nil }
     passedTo = end
     let from = max(0, buffer.count - limit)
     return LivePass(
       samples: Array(buffer[from...]), startSample: bufferStart + from, isFinal: false)
+  }
+
+  /// The sound of the words not kept yet, when the listening stops in the middle of them.
+  public mutating func finish() -> LivePass? {
+    guard let lastLoudEnd, loudBlocks >= 3 || !previous.isEmpty || startsMidSentence else {
+      return nil
+    }
+    return lastPass(upTo: lastLoudEnd)
+  }
+
+  /// What is left to read, up to the last sound of speech and a little silence after it.
+  private mutating func lastPass(upTo lastLoudEnd: Int) -> LivePass {
+    let limit = samples(in: configuration.maxSeconds)
+    let count = min(
+      buffer.count, lastLoudEnd + samples(in: configuration.padSeconds) - bufferStart)
+    passedTo = bufferStart + count
+    return LivePass(
+      samples: Array(buffer[max(0, count - limit)..<count]),
+      startSample: bufferStart + max(0, count - limit), isFinal: true)
   }
 
   /// Takes what the engine read in a pass, with its times counted from the start of the pass.

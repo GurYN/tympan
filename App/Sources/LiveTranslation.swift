@@ -8,12 +8,12 @@ import TympanAudio
 import TympanCore
 import TympanEngine
 
-/// Translates what is being said, from the microphone or from an application, a few seconds
-/// behind the speaker. Nothing is kept: the sound is thrown away once transcribed, and the
-/// text goes when the session ends.
+/// Translates what is being said, from the microphone or from an application, a moment
+/// behind the speaker. The sound is thrown away once transcribed; the words go to the history
+/// when the session ends, unless the settings say otherwise.
 ///
-/// The sound is cut where the speaker pauses, each piece is transcribed, and the sentences it
-/// makes are translated by macOS, on this Mac.
+/// The sound being said is read again and again by the engine, and the words it settles on
+/// are translated by macOS, on this Mac.
 @MainActor
 @Observable
 final class LiveTranslation {
@@ -93,7 +93,12 @@ final class LiveTranslation {
   @ObservationIgnored private var beginnings = 0
   @ObservationIgnored private var poll: Task<Void, Never>?
   @ObservationIgnored private var generation = 0
-  @ObservationIgnored private var delays: [Double] = []
+  /// The delays measured so far: how many, and their sum.
+  @ObservationIgnored private var delays = (count: 0, sum: 0.0)
+  /// True from the moment the session is asked to stop: the last words are read, then it ends.
+  @ObservationIgnored private var stopping = false
+  /// True while the transcription is at work.
+  @ObservationIgnored private var following = false
   @ObservationIgnored private var nextLine = 0
   /// The moment the first sample was heard: the clock the delays are measured on.
   @ObservationIgnored private var heardAt: Date?
@@ -132,7 +137,8 @@ final class LiveTranslation {
     self.target = target
     state = .starting
     lines = []
-    delays = []
+    delays = (0, 0)
+    stopping = false
     lastDelay = nil
     averageDelay = nil
     heardAt = nil
@@ -151,7 +157,14 @@ final class LiveTranslation {
           let samples = try await AudioFileReader.open(URL(fileURLWithPath: path)).readAll()
           poll = Task { [weak self] in
             let started = ContinuousClock.now
+            // And stopped after so many seconds, as a click on Stop would.
+            let stopAfter = ProcessInfo.processInfo.environment["TYMPAN_LIVE_STOP_AFTER"]
+              .flatMap(Double.init)
             for start in stride(from: 0, to: samples.count, by: 1600) {
+              if let stopAfter, Double(start) / engineSampleRate >= stopAfter {
+                Task { await self?.stop() }
+                return
+              }
               let due = started + .milliseconds(100 * (start / 1600 + 1))
               try? await Task.sleep(until: due)
               guard let self, !Task.isCancelled else { return }
@@ -168,7 +181,11 @@ final class LiveTranslation {
         poll = Task { [weak self] in
           while !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(100))
-            guard let self, self.microphone.isRunning else { return }
+            guard let self, !Task.isCancelled else { return }
+            guard self.microphone.isRunning else {
+              // Unplugged, or taken away by the system: better said than left waiting.
+              return self.fail("The microphone stopped.")
+            }
             if let samples = try? self.microphone.drain(), !samples.isEmpty {
               self.hear(samples)
             }
@@ -197,6 +214,8 @@ final class LiveTranslation {
           defer { quiet.cancel() }
           do {
             for try await block in audio { self?.hear(block) }
+            // The application quit, or the system ended the capture.
+            if !Task.isCancelled { self?.fail("The sound of the application ended.") }
           } catch {
             self?.fail(String(describing: error))
           }
@@ -225,11 +244,17 @@ final class LiveTranslation {
   }
 
   private func end() async {
-    generation += 1
     poll?.cancel()
     poll = nil
     microphone.cancel()
     await capture.stop()
+    // The words being said are read a last time, so that what is kept ends where the speaker
+    // was; not for long, should the engine be busy elsewhere.
+    stopping = true
+    for _ in 0..<60 where following {
+      try? await Task.sleep(for: .milliseconds(50))
+    }
+    generation += 1
     worker?.cancel()
     worker = nil
     level = 0
@@ -261,6 +286,9 @@ final class LiveTranslation {
     level = MicrophoneCapture.level(
       rootMeanSquare: samples.isEmpty ? 0 : (energy / Float(samples.count)).squareRoot())
     waiting.append(contentsOf: samples)
+    // The engine may be loading: a minute of sound waits for it, not more.
+    let limit = Int(60 * engineSampleRate)
+    if waiting.count > limit { waiting.removeFirst(waiting.count - limit) }
   }
 
   /// Reads the sound again and again while it is said, and hands the words to the translation:
@@ -268,6 +296,8 @@ final class LiveTranslation {
   private func follow(generation: Int) async {
     let (said, saying) = AsyncStream.makeStream(of: Said.self)
     let translating = Task { await self.translate(said, generation: generation) }
+    following = true
+    defer { following = false }
     do {
       try await models.withEngine { engine in
         // Ahead of files and recordings: someone is waiting for these words.
@@ -282,12 +312,17 @@ final class LiveTranslation {
             stream.append(self.waiting)
             self.waiting.removeAll(keepingCapacity: true)
           }
-          guard let pass = stream.nextPass() else {
+          let stopping = self.stopping
+          guard let pass = stopping ? stream.finish() : stream.nextPass() else {
+            if stopping { break }
             try await Task.sleep(for: .milliseconds(40))
             continue
           }
           let started = Date.now
-          let update = stream.apply(try await queued.transcribe(pass.samples).words, to: pass)
+          let read = try await queued.transcribe(pass.samples).words
+          // Stopped, and maybe started again, while the engine was reading.
+          guard generation == self.generation else { break }
+          let update = stream.apply(read, to: pass)
           self.log.debug(
             "Live pass of \(Double(pass.samples.count) / engineSampleRate, format: .fixed(precision: 1)) s read in \(Date.now.timeIntervalSince(started), format: .fixed(precision: 2)) s"
           )
@@ -313,6 +348,7 @@ final class LiveTranslation {
             pieces[index].to = last.end
           }
           for piece in pieces { saying.yield(piece) }
+          if stopping { break }
         }
       }
     } catch is CancellationError {
@@ -418,9 +454,9 @@ final class LiveTranslation {
       if let heardAt, piece.to > piece.from {
         let now = Date.now.timeIntervalSince(heardAt)
         lastDelay = max(0, now - piece.to)...max(0, now - piece.from)
-        delays.append(max(0, now - piece.from))
-        averageDelay = delays.reduce(0, +) / Double(delays.count)
-        log.info(
+        delays = (delays.count + 1, delays.sum + max(0, now - piece.from))
+        averageDelay = delays.sum / Double(delays.count)
+        log.debug(
           "Live words shown \(now - piece.to, format: .fixed(precision: 1)) to \(now - piece.from, format: .fixed(precision: 1)) s after they were said"
         )
       }
