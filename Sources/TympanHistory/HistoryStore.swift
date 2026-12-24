@@ -153,6 +153,25 @@ public final class HistoryStore: Sendable {
           );
           """)
     }
+    migrator.registerMigration("v4") { db in
+      try db.execute(
+        sql: """
+          -- Full-text index over the translations, one row a translation, so that the
+          -- history is also found by what it says in another language.
+          CREATE VIRTUAL TABLE translation_fts USING fts5(
+            text, entry UNINDEXED, language UNINDEXED,
+            tokenize='unicode61 remove_diacritics 2'
+          );
+          INSERT INTO translation_fts(text, entry, language)
+          SELECT (SELECT group_concat(value, char(10)) FROM json_each(translation.lines)),
+            entry, language
+          FROM translation WHERE json_valid(lines);
+          -- Also when the entry goes, and its translations with it.
+          CREATE TRIGGER translation_ad AFTER DELETE ON translation BEGIN
+            DELETE FROM translation_fts WHERE entry = old.entry AND language = old.language;
+          END;
+          """)
+    }
     return migrator
   }
 
@@ -170,6 +189,17 @@ public final class HistoryStore: Sendable {
             SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM entry WHERE id = ?)
             """,
           arguments: [id, language, json, id])
+        // The index follows. Replacing a row does not run its triggers.
+        try db.execute(
+          sql: "DELETE FROM translation_fts WHERE entry = ? AND language = ?",
+          arguments: [id, language])
+        try db.execute(
+          sql: """
+            INSERT INTO translation_fts(text, entry, language)
+            SELECT (SELECT group_concat(value, char(10)) FROM json_each(lines)), entry, language
+            FROM translation WHERE entry = ? AND language = ?
+            """,
+          arguments: [id, language])
       }
     }
   }
@@ -254,8 +284,23 @@ public final class HistoryStore: Sendable {
     String(decoding: try JSONEncoder().encode(names), as: UTF8.self)
   }
 
-  /// The entries, newest first. With a query, only those whose text or source name contains
-  /// every word of it; the last word may be a beginning (F5.2).
+  /// The languages in which the translations of an entry contain every word of a query.
+  public func translations(of id: Int64, matching query: String) throws(HistoryError) -> [String] {
+    guard let pattern = Self.matchPattern(for: query) else { return [] }
+    return try perform { database in
+      try database.read { db in
+        try String.fetchAll(
+          db,
+          sql: """
+            SELECT language FROM translation_fts
+            WHERE translation_fts MATCH ? AND entry = ? ORDER BY language
+            """, arguments: [pattern, id])
+      }
+    }
+  }
+
+  /// The entries, newest first. With a query, only those whose text, source name or one
+  /// translation contains every word of it; the last word may be a beginning (F5.2).
   public func summaries(matching query: String = "", limit: Int = 500) throws(HistoryError)
     -> [HistorySummary]
   {
@@ -269,8 +314,9 @@ public final class HistoryStore: Sendable {
             sql: """
               SELECT \(columns) FROM entry
               WHERE id IN (SELECT rowid FROM entry_fts WHERE entry_fts MATCH ?)
+                OR id IN (SELECT entry FROM translation_fts WHERE translation_fts MATCH ?)
               ORDER BY date DESC, id DESC LIMIT ?
-              """, arguments: [pattern, limit])
+              """, arguments: [pattern, pattern, limit])
         } else {
           rows = try Row.fetchAll(
             db, sql: "SELECT \(columns) FROM entry ORDER BY date DESC, id DESC LIMIT ?",

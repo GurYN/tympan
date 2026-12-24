@@ -17,8 +17,8 @@ download the models and to look for a new version.
 - **Glossary.** Names, acronyms and words of your trade are written your way.
 - **Translation.** A transcript is translated on the Mac, by macOS, and exported in either
   language.
-- **History.** Every transcription is kept on the Mac, with full-text search, under a title
-  you can change.
+- **History.** Every transcription is kept on the Mac, with full-text search, translations
+  included, under a title you can change.
 - **25 European languages**, recognised as you speak.
 - **Command line.** The `tympan` tool transcribes files too.
 
@@ -136,6 +136,8 @@ asked for stays as it is. The translation is shown under each sentence, kept wit
 transcript, and offered by the Export menu beside the original; a translation has no word
 timings, so a long sentence becomes subtitles that share its time. Several transcripts are
 translated one after the other, and the list says which one is at work and which ones wait.
+The search of the history also finds a transcript by what its translations say, and shows it
+in that language.
 The terms of the glossary are left untranslated from macOS 26.4. macOS translates 13 of the
 model's 25 languages: not Bulgarian, Croatian, Czech, Estonian, Greek, Hungarian, Latvian,
 Lithuanian, Maltese, Romanian, Slovak or Slovenian. From macOS 26 a translation goes on with

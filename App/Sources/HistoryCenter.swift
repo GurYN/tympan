@@ -156,6 +156,11 @@ final class HistoryCenter {
     (try? store?.translation(id: id, language: language)) ?? nil
   }
 
+  /// The languages in which the translations of an entry say what is searched.
+  func translations(of id: Int64, matching query: String) -> [String] {
+    (try? store?.translations(of: id, matching: query)) ?? []
+  }
+
   func deleteTranslation(id: Int64, language: String) {
     run { try $0.deleteTranslation(id: id, language: language) }
   }

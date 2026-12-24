@@ -121,8 +121,10 @@ struct LibraryView: View {
       player.load(entry.flatMap { history.audioURL(for: $0.id) })
       // A kept translation comes back with its transcript. One that is being made for
       // another entry goes on, and is kept when it is done.
+      // Found by what a translation says: that translation is the one shown.
+      let found = entry.flatMap { history.translations(of: $0.id, matching: query).first }
       shownLanguage =
-        translator.language(of: entry?.id)
+        translator.language(of: entry?.id) ?? found
         ?? entry?.translations.keys.min { Translator.name(of: $0) < Translator.name(of: $1) }
     }
     .onDisappear { player.pause() }

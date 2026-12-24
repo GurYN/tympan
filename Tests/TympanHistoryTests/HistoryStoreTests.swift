@@ -130,6 +130,33 @@ import TympanCore
     #expect(try store.summaries(matching: "   ").count == 2)
   }
 
+  @Test func aTranslationIsSearchedWithItsEntry() throws {
+    let store = try HistoryStore()
+    let id = try store.add(source: .dictation, duration: 2, transcript: transcript("Good day."))
+    let other = try store.add(source: .dictation, duration: 2, transcript: transcript("Night."))
+    try store.saveTranslation(id: id, language: "fr", lines: ["Good day.": "Bonne journée."])
+    try store.saveTranslation(id: id, language: "de", lines: ["Good day.": "Guten Tag."])
+
+    #expect(try store.summaries(matching: "journee").map(\.id) == [id])
+    #expect(try store.summaries(matching: "guten ta").map(\.id) == [id])
+    #expect(try store.summaries(matching: "good").map(\.id) == [id])
+    #expect(try store.translations(of: id, matching: "tag") == ["de"])
+    #expect(try store.translations(of: other, matching: "tag").isEmpty)
+    #expect(try store.translations(of: id, matching: " ").isEmpty)
+
+    // Translated again: only what it says now is found.
+    try store.saveTranslation(id: id, language: "fr", lines: ["Good day.": "Bonjour."])
+    #expect(try store.summaries(matching: "journee").isEmpty)
+    #expect(try store.summaries(matching: "bonjour").map(\.id) == [id])
+
+    try store.deleteTranslation(id: id, language: "fr")
+    #expect(try store.summaries(matching: "bonjour").isEmpty)
+    try store.delete(id: id)
+    #expect(try store.summaries(matching: "guten").isEmpty)
+    try store.saveTranslation(id: id, language: "de", lines: ["Good day.": "Guten Tag."])
+    #expect(try store.summaries(matching: "guten").isEmpty)
+  }
+
   @Test func searchTextIsNeverReadAsSyntax() throws {
     let store = try HistoryStore()
     try store.add(date: day(0), source: .dictation, duration: 1, transcript: transcript("a b"))
