@@ -271,3 +271,46 @@ public struct LiveStream: Sendable {
     SubtitleSegmenter.endsSentence(word)
   }
 }
+
+/// Puts the words kept by a live transcription into lines to show and translate.
+///
+/// A line ends with its sentence, with the speaker's pause, or at a comma when the sentence
+/// runs on: a reader follows lines, not paragraphs.
+public struct LiveSentences: Sendable {
+  /// A comma closes a line from this length on; any word does from the second.
+  static let comfortableCharacters = 100
+  static let maxCharacters = 180
+
+  /// The words kept of the sentence being said.
+  public private(set) var open = ""
+
+  public init() {}
+
+  /// Adds what a pass taught and returns the lines it completes.
+  public mutating func add(_ update: LiveUpdate) -> [String] {
+    var lines: [String] = []
+    for word in update.confirmed {
+      open += open.isEmpty ? word.text : " " + word.text
+      let breathes = word.text.hasSuffix(",") || word.text.hasSuffix(";")
+      if SubtitleSegmenter.endsSentence(word.text) || open.count >= Self.maxCharacters
+        || (breathes && open.count >= Self.comfortableCharacters)
+      {
+        lines.append(open)
+        open = ""
+      }
+    }
+    if update.paused, !open.isEmpty {
+      lines.append(open)
+      open = ""
+    }
+    return lines
+  }
+
+  /// The words still in doubt, as they are shown after the line being said.
+  public static func guess(_ update: LiveUpdate) -> String {
+    var text = update.tentative.joined(separator: " ")
+    // The engine closes whatever it reads with a full stop, which is not the speaker's.
+    if text.hasSuffix("."), !text.hasSuffix("..") { text.removeLast() }
+    return text
+  }
+}

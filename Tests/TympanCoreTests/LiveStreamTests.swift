@@ -182,4 +182,25 @@ import Testing
     }
     #expect(longest <= Int(4 * 16_000))
   }
+
+  @Test func linesEndWithTheSentenceThePauseOrAComma() {
+    func update(_ text: String, paused: Bool = false, guess: [String] = []) -> LiveUpdate {
+      LiveUpdate(confirmed: words(text), tentative: guess, paused: paused)
+    }
+    var sentences = LiveSentences()
+    #expect(sentences.add(update("Good morning. Today we")) == ["Good morning."])
+    #expect(sentences.open == "Today we")
+    #expect(sentences.add(update("start", paused: true)) == ["Today we start"])
+    #expect(sentences.open.isEmpty)
+
+    // A comma is not an end, until the line is long enough to be read on its own.
+    let long =
+      "first we will look at the dashboard which gives you a summary of your sales and costs for"
+    #expect(sentences.add(update("So, " + long)).isEmpty)
+    #expect(sentences.add(update("the week, the month")) == ["So, " + long + " the week,"])
+    #expect(sentences.open == "the month")
+
+    #expect(LiveSentences.guess(update("", guess: ["and", "the", "year."])) == "and the year")
+    #expect(LiveSentences.guess(update("", guess: ["well..."])) == "well...")
+  }
 }

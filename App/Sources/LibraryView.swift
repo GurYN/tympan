@@ -687,6 +687,7 @@ struct LibraryView: View {
     case .dictation: return "Dictation"
     case .file: return "File"
     case .application: return "Application audio"
+    case .live: return "Live translation"
     }
   }
 }
@@ -698,6 +699,7 @@ enum SourceStyle {
     case .dictation: "mic.fill"
     case .file: "doc.fill"
     case .application: "macwindow"
+    case .live: "translate"
     }
   }
 
@@ -706,6 +708,7 @@ enum SourceStyle {
     case .dictation: Theme.accent
     case .file: Color(red: 0.36, green: 0.66, blue: 1)
     case .application: Color(red: 0.24, green: 0.84, blue: 0.69)
+    case .live: Color(red: 0.98, green: 0.72, blue: 0.3)
     }
   }
 
@@ -714,6 +717,7 @@ enum SourceStyle {
     case .dictation: "Dictation"
     case .file: "File"
     case .application: "Application"
+    case .live: "Live"
     }
   }
 }

@@ -102,6 +102,7 @@ final class AppSettings {
     static let unloadAfterMinutes = "unloadAfterMinutes"
     static let historyRetention = "historyRetention"
     static let historyKeepsDictations = "historyKeepsDictations"
+    static let historyKeepsLive = "historyKeepsLive"
     static let muteSpeakers = "muteSpeakers"
     static let onboardingCompleted = "onboardingCompleted"
     static let dockIcon = "dockIcon"
@@ -145,6 +146,10 @@ final class AppSettings {
   }
   /// Silences the Mac's output while dictating, so the microphone does not pick up a video or
   /// music playing aloud.
+  /// Whether what was said during a live translation goes to the history.
+  var historyKeepsLive: Bool {
+    didSet { defaults.set(historyKeepsLive, forKey: Key.historyKeepsLive) }
+  }
   var muteSpeakers: Bool {
     didSet { defaults.set(muteSpeakers, forKey: Key.muteSpeakers) }
   }
@@ -174,7 +179,7 @@ final class AppSettings {
     self.defaults = defaults
     defaults.register(defaults: [
       Key.soundsEnabled: true, Key.overlayEnabled: true, Key.historyKeepsDictations: true,
-      Key.checksForUpdates: true,
+      Key.historyKeepsLive: true, Key.checksForUpdates: true,
     ])
     dictationMode =
       defaults.string(forKey: Key.dictationMode).flatMap(DictationMode.init) ?? .hold
@@ -189,6 +194,7 @@ final class AppSettings {
     historyRetention =
       defaults.string(forKey: Key.historyRetention).flatMap(HistoryRetention.init) ?? .month
     historyKeepsDictations = defaults.bool(forKey: Key.historyKeepsDictations)
+    historyKeepsLive = defaults.bool(forKey: Key.historyKeepsLive)
     muteSpeakers = defaults.bool(forKey: Key.muteSpeakers)
     onboardingCompleted = defaults.bool(forKey: Key.onboardingCompleted)
     dockIcon = defaults.string(forKey: Key.dockIcon).flatMap(DockIcon.init) ?? .whenWindowOpen

@@ -81,6 +81,9 @@ final class LiveTranslation {
   @ObservationIgnored private let queue: TranscriptionQueue
   @ObservationIgnored private let settings: AppSettings
   @ObservationIgnored private let translator: Translator
+  @ObservationIgnored private let history: HistoryCenter
+  /// The words kept since the session started, for the history.
+  @ObservationIgnored private var words: [Word] = []
   @ObservationIgnored private let microphone = MicrophoneCapture()
   @ObservationIgnored private let capture = ApplicationAudioCapture()
   @ObservationIgnored private var worker: Task<Void, Never>?
@@ -100,8 +103,10 @@ final class LiveTranslation {
   @ObservationIgnored private let log = Logger(subsystem: "com.vincidev.tympan", category: "live")
 
   init(
-    models: ModelManager, queue: TranscriptionQueue, settings: AppSettings, translator: Translator
+    models: ModelManager, queue: TranscriptionQueue, settings: AppSettings, translator: Translator,
+    history: HistoryCenter
   ) {
+    self.history = history
     self.models = models
     self.queue = queue
     self.settings = settings
@@ -117,6 +122,11 @@ final class LiveTranslation {
       state = .failed("The model is not ready yet.")
       return
     }
+    guard #available(macOS 26.0, *) else {
+      // Before it, macOS only lends a translation to a window, one pair of languages at a time.
+      state = .failed("Live translation needs macOS 26 or later.")
+      return
+    }
     generation += 1
     self.source = source
     self.target = target
@@ -130,6 +140,7 @@ final class LiveTranslation {
     heardSamples = 0
     waiting = []
     beginnings = 0
+    words = []
     do {
       switch source {
       #if DEBUG
@@ -222,6 +233,23 @@ final class LiveTranslation {
     worker?.cancel()
     worker = nil
     level = 0
+    keep()
+  }
+
+  /// The app quits while words are being followed: they are kept all the same.
+  func keepBeforeQuitting() {
+    if isActive { keep() }
+  }
+
+  /// Keeps what was said in the history, where it can be read again, translated and exported.
+  private func keep() {
+    defer { words = [] }
+    guard settings.historyKeepsLive, !words.isEmpty else { return }
+    let said = Glossary(settings.glossary).apply(to: words)
+    history.record(
+      source: .live, name: source?.name ?? "",
+      duration: Double(heardSamples) / engineSampleRate,
+      transcript: Transcript(text: said.map(\.text).joined(separator: " "), words: said))
   }
 
   private func hear(_ samples: [Float]) {
@@ -247,8 +275,7 @@ final class LiveTranslation {
         var stream = LiveStream(
           configuration: .init(maxSeconds: min(8, engine.info.maxChunkSeconds)))
         let glossary = Glossary(self.settings.glossary)
-        /// The words kept of the sentence being said.
-        var sentence = ""
+        var sentences = LiveSentences()
         while generation == self.generation {
           try Task.checkCancellation()
           if !self.waiting.isEmpty {
@@ -265,31 +292,17 @@ final class LiveTranslation {
             "Live pass of \(Double(pass.samples.count) / engineSampleRate, format: .fixed(precision: 1)) s read in \(Date.now.timeIntervalSince(started), format: .fixed(precision: 2)) s"
           )
 
-          var pieces: [Said] = []
-          for word in update.confirmed {
-            sentence += sentence.isEmpty ? word.text : " " + word.text
-            // A sentence that runs on is shown in pieces, cut where the speaker put a comma.
-            let breathes = word.text.hasSuffix(",") || word.text.hasSuffix(";")
-            if LiveStream.endsSentence(word.text) || sentence.count >= 180
-              || (breathes && sentence.count >= 100)
-            {
-              pieces.append(Said(text: glossary.apply(to: sentence), isWhole: true, from: 0, to: 0))
-              sentence = ""
-            }
+          self.words += update.confirmed
+          var pieces = sentences.add(update).map {
+            Said(text: glossary.apply(to: $0), isWhole: true, from: 0, to: 0)
           }
-          if update.paused, !sentence.isEmpty {
-            pieces.append(Said(text: glossary.apply(to: sentence), isWhole: true, from: 0, to: 0))
-            sentence = ""
-          }
-          var tentative = update.tentative.joined(separator: " ")
-          // The engine closes whatever it reads with a full stop, which is not the speaker's.
-          if tentative.hasSuffix("."), !tentative.hasSuffix("..") { tentative.removeLast() }
-          if !sentence.isEmpty || !tentative.isEmpty || update.paused {
+          let guess = LiveSentences.guess(update)
+          if !sentences.open.isEmpty || !guess.isEmpty || update.paused {
             // After a pause nothing is left in doubt: the guess shown is taken away.
             self.beginnings += 1
             pieces.append(
               Said(
-                text: glossary.apply(to: sentence), tentative: tentative, isWhole: false,
+                text: glossary.apply(to: sentences.open), tentative: guess, isWhole: false,
                 from: 0, to: 0))
           }
           // The delay is that of the words just kept, counted once.
@@ -353,6 +366,8 @@ final class LiveTranslation {
       // rewrite itself under the reader's eyes. A beginning already outrun is not translated.
       let text = piece.text
       guard !text.isEmpty, piece.isWhole || received == beginnings else { continue }
+      // A word or two say too little to be translated: "Any" is not "Any questions?".
+      if !piece.isWhole, text.split(whereSeparator: \.isWhitespace).count < 3 { continue }
       if let index = lines.firstIndex(where: { $0.id == id }),
         lines[index].translated == text
       {
@@ -454,9 +469,15 @@ struct LiveLanguage {
 /// The floating window of a live translation: it stays above the other windows, on every
 /// desktop, and can be shared in a call like any window.
 @MainActor
+@Observable
 final class LiveTranslationPanel: NSObject, NSWindowDelegate {
-  private let model: AppModel
-  private var panel: NSPanel?
+  @ObservationIgnored private let model: AppModel
+  @ObservationIgnored private var panel: NSPanel?
+  /// True while the pointer is over the window: its controls are shown only then, so that
+  /// nothing but the words is on screen for those who read them.
+  private(set) var isPointerInside = false {
+    didSet { showButtons() }
+  }
 
   init(model: AppModel) {
     self.model = model
@@ -467,6 +488,18 @@ final class LiveTranslationPanel: NSObject, NSWindowDelegate {
     self.panel = panel
     panel.orderFrontRegardless()
     panel.makeKey()
+    isPointerInside = panel.frame.contains(NSEvent.mouseLocation)
+  }
+
+  @objc func mouseEntered(with event: NSEvent) { isPointerInside = true }
+  @objc func mouseExited(with event: NSEvent) { isPointerInside = false }
+
+  /// The window's own buttons follow the controls.
+  func showButtons() {
+    let shown = isPointerInside || !model.live.isActive
+    for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+      panel?.standardWindowButton(kind)?.animator().alphaValue = shown ? 1 : 0
+    }
   }
 
   func windowWillClose(_ notification: Notification) {
@@ -492,12 +525,21 @@ final class LiveTranslationPanel: NSObject, NSWindowDelegate {
     panel.minSize = NSSize(width: 460, height: 180)
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     panel.delegate = self
-    panel.contentView = NSHostingView(rootView: LiveTranslationView(model: model))
-    let pointer = NSEvent.mouseLocation
-    let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
-    if let area = screen?.visibleFrame {
-      panel.setFrameOrigin(NSPoint(x: area.midX - size.width / 2, y: area.minY + 90))
+    let content = NSHostingView(rootView: LiveTranslationView(model: model))
+    content.addTrackingArea(
+      NSTrackingArea(
+        rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+        owner: self))
+    panel.contentView = content
+    // Where it was left; the first time, at the bottom of the screen the pointer is on.
+    if !panel.setFrameUsingName("LiveTranslation") {
+      let pointer = NSEvent.mouseLocation
+      let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
+      if let area = screen?.visibleFrame {
+        panel.setFrameOrigin(NSPoint(x: area.midX - size.width / 2, y: area.minY + 90))
+      }
     }
+    panel.setFrameAutosaveName("LiveTranslation")
     return panel
   }
 }
@@ -506,12 +548,15 @@ private struct LiveTranslationView: View {
   let model: AppModel
   @State private var source = LiveTranslation.Source.microphone
   @State private var sources: [LiveTranslation.Source] = [.microphone]
-  @State private var language = ""
+  @AppStorage("liveLanguage") private var language = ""
+  @AppStorage("liveSource") private var sourceName = ""
   @AppStorage("liveShowsOriginal") private var showsOriginal = true
   @AppStorage("liveTextSize") private var textSize = 22.0
 
   private var live: LiveTranslation { model.live }
   private var languages: [Locale.Language] { model.translator.languages }
+  /// While words are shown, the controls leave the screen with the pointer.
+  private var showsControls: Bool { !live.isActive || model.livePanel.isPointerInside }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -519,14 +564,17 @@ private struct LiveTranslationView: View {
         .padding(.leading, 78)
         .padding(.trailing, 14)
         .frame(height: 38)
-      Rectangle().fill(Theme.stroke).frame(height: 1)
+        .opacity(showsControls ? 1 : 0)
+      Rectangle().fill(Theme.stroke).frame(height: 1).opacity(showsControls ? 1 : 0)
       transcript
     }
+    .animation(.easeOut(duration: 0.2), value: showsControls)
+    .onChange(of: live.isActive) { model.livePanel.showButtons() }
     .background(Theme.background)
     .preferredColorScheme(.dark)
     .task {
       await model.translator.loadLanguages()
-      if language.isEmpty {
+      if !languages.contains(where: { $0.minimalIdentifier == language }) {
         // The language of the Mac is the one most likely wanted.
         let preferred = Locale.current.language.languageCode?.identifier
         language =
@@ -540,7 +588,34 @@ private struct LiveTranslationView: View {
   private func refreshSources() {
     sources =
       [.microphone] + CaptureSession.availableTargets().map(LiveTranslation.Source.application)
-    if !sources.contains(source) { source = .microphone }
+    if !sources.contains(source) {
+      // The one chosen last time, when it is there.
+      source = sources.first { $0.name == sourceName } ?? .microphone
+    }
+  }
+
+  /// What is shown, changed before or while the words come.
+  private var display: some View {
+    Menu {
+      Toggle("Show What Was Said", isOn: $showsOriginal)
+      Divider()
+      Button("Larger Text") { textSize = min(48, textSize + 2) }.disabled(textSize >= 48)
+      Button("Smaller Text") { textSize = max(14, textSize - 2) }.disabled(textSize <= 14)
+      Divider()
+      Toggle(
+        "Keep What Was Said in the History",
+        isOn: Binding(
+          get: { model.settings.historyKeepsLive },
+          set: { model.settings.historyKeepsLive = $0 })
+      )
+      .disabled(model.settings.historyRetention == .none)
+    } label: {
+      Image(systemName: "textformat.size")
+    }
+    .menuStyle(.borderlessButton)
+    .menuIndicator(.hidden)
+    .fixedSize()
+    .help("Display")
   }
 
   @ViewBuilder private var controls: some View {
@@ -554,16 +629,20 @@ private struct LiveTranslationView: View {
           .foregroundStyle(Theme.textSecondary)
           .lineLimit(1)
         Spacer(minLength: 8)
-        if let last = live.lastDelay, let average = live.averageDelay {
-          Text(
-            verbatim: String(
-              format: "%.1f–%.1f s behind · %.1f s at most on average",
-              last.lowerBound, last.upperBound, average)
-          )
-          .font(.system(size: 11).monospacedDigit())
-          .foregroundStyle(Theme.textTertiary)
-          .lineLimit(1)
-        }
+        #if DEBUG
+          // How far behind the speaker the words are shown: for those who tune it.
+          if let last = live.lastDelay, let average = live.averageDelay {
+            Text(
+              verbatim: String(
+                format: "%.1f–%.1f s behind · %.1f s on average",
+                last.lowerBound, last.upperBound, average)
+            )
+            .font(.system(size: 11).monospacedDigit())
+            .foregroundStyle(Theme.textTertiary)
+            .lineLimit(1)
+          }
+        #endif
+        display
         Button("Stop") { Task { await live.stop() } }
       } else {
         Picker("Source", selection: $source) {
@@ -580,11 +659,11 @@ private struct LiveTranslationView: View {
         .labelsHidden()
         .frame(maxWidth: 160)
         Spacer(minLength: 8)
-        Toggle("Original", isOn: $showsOriginal).toggleStyle(.checkbox)
-        Stepper("Text size", value: $textSize, in: 14...48, step: 2).labelsHidden()
+        display
         Button("Start") {
           guard let target = languages.first(where: { $0.minimalIdentifier == language })
           else { return }
+          sourceName = source.name
           Task { await live.start(source, into: target) }
         }
         .keyboardShortcut(.defaultAction)
@@ -601,7 +680,7 @@ private struct LiveTranslationView: View {
     } else if live.lines.isEmpty {
       message(
         live.isActive
-          ? "Listening… The translation appears a few seconds after each sentence."
+          ? "Listening… The words appear a moment after they are said."
           : "Choose what to listen to and a language, then Start.",
         symbol: "translate", tint: Theme.textTertiary)
     } else {
@@ -622,6 +701,12 @@ private struct LiveTranslationView: View {
           // The last line is read whole: the view is brought to what follows it.
           Color.clear.frame(height: 16).id("end")
         }
+        // The lines leave by the top without being cut through.
+        .mask(
+          LinearGradient(
+            stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12)],
+            startPoint: .top, endPoint: .bottom)
+        )
         .onChange(of: live.lines) {
           withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) }
         }

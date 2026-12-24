@@ -7,6 +7,8 @@ public enum HistorySource: String, Sendable, CaseIterable, Codable {
   case dictation
   case file
   case application
+  /// What was said during a live translation.
+  case live
 }
 
 /// One line of the history list: everything but the full text and the words.

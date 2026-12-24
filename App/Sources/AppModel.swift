@@ -84,9 +84,16 @@ final class AppModel {
       models: models, history: history, queue: queue, speakers: speakers, settings: settings)
     updates = UpdateChecker(settings: settings)
     live = LiveTranslation(
-      models: models, queue: queue, settings: settings, translator: translator)
+      models: models, queue: queue, settings: settings, translator: translator,
+      history: history)
     registerShortcuts()
     updates.start()
+    #if DEBUG
+      // With a sound file in place of the microphone, the window it is tried in opens by itself.
+      if ProcessInfo.processInfo.environment["TYMPAN_LIVE_FILE"] != nil {
+        Task { self.livePanel.show() }
+      }
+    #endif
     capture.onFinished = { [weak self] name, duration, transcript, entry in
       self?.showCapture(name: name, duration: duration, transcript: transcript, entry: entry)
     }

@@ -17,6 +17,8 @@ download the models and to look for a new version.
 - **Glossary.** Names, acronyms and words of your trade are written your way.
 - **Translation.** A transcript is translated on the Mac, by macOS, and exported in either
   language.
+- **Live translation.** A window that stays above the others shows what is being said, in a
+  meeting, a video or your own talk, translated about a second and a half behind the speaker.
 - **History.** Every transcription is kept on the Mac, with full-text search, translations
   included, under a title you can change.
 - **25 European languages**, recognised as you speak.
@@ -142,6 +144,18 @@ The terms of the glossary are left untranslated from macOS 26.4. macOS translate
 model's 25 languages: not Bulgarian, Croatian, Czech, Estonian, Greek, Hungarian, Latvian,
 Lithuanian, Maltese, Romanian, Slovak or Slovenian. From macOS 26 a translation goes on with
 the window closed; on macOS 15, closing the window stops it.
+
+Live Translation, in the menu, opens a window that floats above the others, full-screen ones
+included. It listens to the microphone, to an application or to the whole system, and shows
+what is said translated into the language chosen, with the original above it if wanted. The
+sound being said is read again about three times a second: a word is kept, and translated,
+once two readings agree on it, and the words still in doubt are shown fainter after it. Words
+follow the speaker by about a second and a half, and the language spoken is recognised
+sentence by sentence, so a speaker who changes language is followed. While words come the
+controls leave the window with the pointer, so a shared screen shows nothing but the text.
+When it stops, what was said is kept in the history like any transcription, without its
+sound, unless Settings says otherwise; its translation is made again from there in a click.
+Live translation needs macOS 26, and languages macOS has already downloaded.
 
 Settings also offers Phonon-2.5 English, an English-only model downloaded on demand, and can
 unload the model after a time without use.

@@ -290,6 +290,8 @@ struct SettingsView: View {
         .onChange(of: model.settings.historyRetention) { model.history.applyRetention() }
         Toggle("Keep dictations", isOn: $model.settings.historyKeepsDictations)
           .disabled(model.settings.historyRetention == .none)
+        Toggle("Keep what was said in live translations", isOn: $model.settings.historyKeepsLive)
+          .disabled(model.settings.historyRetention == .none)
         LabeledContent("Stored on this Mac") {
           // Read again whenever the history changes.
           let count = model.history.revision >= 0 ? model.history.count : 0

@@ -81,6 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationWillTerminate(_ notification: Notification) {
     AppModel.shared.restoreSpeakers()
+    AppModel.shared.live.keepBeforeQuitting()
   }
 
   func application(_ application: NSApplication, open urls: [URL]) {
@@ -164,7 +165,11 @@ struct MenuContent: View {
         WindowPresenter.bringForward()
       }
     }
-    Button("Live Translation…") { model.livePanel.show() }
+    if model.live.isActive {
+      Button("Stop the Live Translation") { Task { await model.live.stop() } }
+    } else {
+      Button("Live Translation…") { model.livePanel.show() }
+    }
     Button("History") {
       openWindow(id: WindowID.library)
       WindowPresenter.bringForward()
