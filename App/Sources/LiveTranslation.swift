@@ -647,7 +647,7 @@ private struct LiveTranslationView: View {
     .background(
       ZStack {
         // Only where the system would not blur the window itself by the amount asked.
-        if shade < 1, blur > 0, !model.livePanel.blursByItself { BehindWindowBlur() }
+        if shade < 1, !model.livePanel.blursByItself { BehindWindowBlur() }
         Theme.background.opacity(shade)
       }
       .ignoresSafeArea()
@@ -728,12 +728,15 @@ private struct LiveTranslationView: View {
             Slider(value: $opacity, in: 0.2...1)
             Text("\(Int((shade * 100).rounded())) %").monospacedDigit().frame(width: 44)
           }
-          GridRow {
-            Text("Blur")
-            Slider(value: $blur, in: 0...1)
-            Text("\(Int((blur * 100).rounded())) %").monospacedDigit().frame(width: 44)
+          // Without the system's call the blur has one strength: there is nothing to set.
+          if WindowBlur.isAdjustable {
+            GridRow {
+              Text("Blur")
+              Slider(value: $blur, in: 0...1)
+              Text("\(Int((blur * 100).rounded())) %").monospacedDigit().frame(width: 44)
+            }
+            .disabled(shade >= 1)
           }
-          .disabled(shade >= 1)
         }
         .font(.system(size: 12))
         .controlSize(.small)
@@ -874,11 +877,25 @@ private enum WindowBlur {
   private typealias Connection = @convention(c) () -> Int32
   private typealias SetRadius = @convention(c) (Int32, Int32, Int32) -> Int32
 
+  // Two addresses in the system's code, found once and never changed.
+  private nonisolated(unsafe) static let calls:
+    (connection: UnsafeMutableRawPointer, set: UnsafeMutableRawPointer)? = {
+      #if DEBUG
+        // To see the window as it is on a macOS without the call.
+        if ProcessInfo.processInfo.environment["TYMPAN_NO_WINDOW_BLUR"] != nil { return nil }
+      #endif
+      let handle = dlopen(nil, RTLD_LAZY)
+      guard let connection = dlsym(handle, "CGSMainConnectionID"),
+        let setRadius = dlsym(handle, "CGSSetWindowBackgroundBlurRadius")
+      else { return nil }
+      return (connection, setRadius)
+    }()
+
+  /// True when this macOS has the call: the strength of the blur can then be chosen.
+  static var isAdjustable: Bool { calls != nil }
+
   @MainActor static func set(radius: Int, of window: NSWindow) -> Bool {
-    let handle = dlopen(nil, RTLD_LAZY)
-    guard let connection = dlsym(handle, "CGSMainConnectionID"),
-      let setRadius = dlsym(handle, "CGSSetWindowBackgroundBlurRadius")
-    else { return false }
+    guard let (connection, setRadius) = calls else { return false }
     let id = unsafeBitCast(connection, to: Connection.self)()
     return unsafeBitCast(setRadius, to: SetRadius.self)(
       id, Int32(window.windowNumber), Int32(radius)) == 0
