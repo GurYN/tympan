@@ -500,6 +500,19 @@ final class LiveTranslationPanel: NSObject, NSWindowDelegate {
     return panel.frame.width / area.width
   }
 
+  static let firstSize = NSSize(width: 720, height: 300)
+
+  /// Gives the window the width it had at first, around its middle.
+  func resetWidth() {
+    guard let panel, let area = (panel.screen ?? NSScreen.main)?.visibleFrame else { return }
+    var frame = panel.frame
+    let centre = frame.midX
+    frame.size.width = min(area.width, Self.firstSize.width)
+    frame.origin.x = min(
+      max(area.minX, (centre - frame.width / 2).rounded()), area.maxX - frame.width)
+    panel.setFrame(frame, display: true, animate: true)
+  }
+
   /// The middle of the window when its width started to change.
   @ObservationIgnored private var centre: CGFloat?
 
@@ -565,7 +578,7 @@ final class LiveTranslationPanel: NSObject, NSWindowDelegate {
   }
 
   private func makePanel() -> NSPanel {
-    let size = NSSize(width: 720, height: 300)
+    let size = Self.firstSize
     let panel = NSPanel(
       contentRect: NSRect(origin: .zero, size: size),
       styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
@@ -652,7 +665,12 @@ private struct LiveTranslationView: View {
     .onChange(of: live.isActive) { model.livePanel.showButtons() }
     .onChange(of: shade, initial: true) { applyBackground() }
     .onChange(of: blur) { applyBackground() }
-    .onChange(of: width) { if showsBackground { model.livePanel.resize(toShare: width) } }
+    .onChange(of: width) {
+      // Not when the slider only follows the window, after a reset.
+      if showsBackground, abs(width - model.livePanel.widthShare) > 0.002 {
+        model.livePanel.resize(toShare: width)
+      }
+    }
     // What lies behind is blurred before it shows through, so the words stand out of it.
     .background(
       ZStack {
@@ -738,6 +756,18 @@ private struct LiveTranslationView: View {
               Text("\(Int((blur * 100).rounded())) %").monospacedDigit().frame(width: 44)
             }
             .disabled(shade >= 1)
+          }
+          GridRow {
+            Button("Reset") {
+              textSize = 22
+              opacity = 1
+              blur = 0.6
+              model.livePanel.resetWidth()
+              width = model.livePanel.widthShare
+            }
+            .gridCellColumns(3)
+            .gridCellAnchor(.trailing)
+            .help("Back to the Look the Window Had at First")
           }
         }
         .font(.system(size: 12))
