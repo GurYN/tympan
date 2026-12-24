@@ -494,34 +494,22 @@ final class LiveTranslationPanel: NSObject, NSWindowDelegate {
     setBackground(seeThrough: background.seeThrough, blur: background.blur)
   }
 
-  /// Widths offered for the window, as shares of the screen it is on.
-  enum Width: CaseIterable {
-    case narrow, medium, wide
-
-    var title: String {
-      switch self {
-      case .narrow: "Narrow"
-      case .medium: "Medium"
-      case .wide: "Wide"
-      }
-    }
-
-    var share: Double {
-      switch self {
-      case .narrow: 0.4
-      case .medium: 0.62
-      case .wide: 0.9
-      }
-    }
+  /// The width of the window, as a share of the screen it is on.
+  var widthShare: Double {
+    guard let panel, let area = (panel.screen ?? NSScreen.main)?.visibleFrame else { return 0.5 }
+    return panel.frame.width / area.width
   }
 
-  /// Gives the window one of the widths offered, centred on its screen, at the height it has.
-  func resize(to width: Width) {
+  /// Gives the window a share of its screen's width, at the height it has. Its right edge
+  /// stays where it is, as long as the screen has room: the slider that sets the width hangs
+  /// from that side, and must not slip from under the pointer.
+  func resize(toShare share: Double) {
     guard let panel, let area = (panel.screen ?? NSScreen.main)?.visibleFrame else { return }
     var frame = panel.frame
-    frame.size.width = max(panel.minSize.width, (area.width * width.share).rounded())
-    frame.origin.x = (area.midX - frame.width / 2).rounded()
-    panel.setFrame(frame, display: true, animate: true)
+    let right = frame.maxX
+    frame.size.width = min(area.width, max(panel.minSize.width, (area.width * share).rounded()))
+    frame.origin.x = min(max(area.minX, right - frame.width), area.maxX - frame.width)
+    panel.setFrame(frame, display: true)
   }
 
   // The names AppKit calls on the owner of a tracking area.
@@ -613,6 +601,8 @@ private struct LiveTranslationView: View {
   /// How much what shows through is blurred, 0 to 1.
   @AppStorage("liveBlur") private var blur = 0.6
   @State private var showsBackground = false
+  /// The width of the window as a share of its screen, while the slider sets it.
+  @State private var width = 0.5
   /// The opacity in use.
   private var shade: Double { min(1, max(0.2, opacity)) }
   /// While words are shown, the controls leave the screen with the pointer.
@@ -643,6 +633,7 @@ private struct LiveTranslationView: View {
     .onChange(of: live.isActive) { model.livePanel.showButtons() }
     .onChange(of: shade, initial: true) { applyBackground() }
     .onChange(of: blur) { applyBackground() }
+    .onChange(of: width) { if showsBackground { model.livePanel.resize(toShare: width) } }
     // What lies behind is blurred before it shows through, so the words stand out of it.
     .background(
       ZStack {
@@ -693,30 +684,25 @@ private struct LiveTranslationView: View {
           ? "What Was Said Is Kept in the History" : "What Was Said Is Not Kept"
       ) { model.settings.historyKeepsLive.toggle() }
       .disabled(model.settings.historyRetention == .none)
-      Menu {
-        ForEach(LiveTranslationPanel.Width.allCases, id: \.self) { width in
-          Button(width.title) { model.livePanel.resize(to: width) }
-        }
-      } label: {
-        Image(systemName: "arrow.left.and.right")
-      }
-      .menuStyle(.borderlessButton)
-      .menuIndicator(.hidden)
-      .fixedSize()
-      .help("Window Width")
       Button {
+        width = model.livePanel.widthShare
         showsBackground.toggle()
       } label: {
-        Image(systemName: "textformat.size")
+        Image(systemName: "slider.horizontal.3")
       }
       .buttonStyle(.borderless)
-      .help("Text and Background")
+      .help("Appearance")
       .popover(isPresented: $showsBackground, arrowEdge: .bottom) {
         Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 10) {
           GridRow {
             Text("Text Size")
             Slider(value: $textSize, in: 14...48)
             Text("\(Int(textSize.rounded())) pt").monospacedDigit().frame(width: 44)
+          }
+          GridRow {
+            Text("Width")
+            Slider(value: $width, in: 0.3...1)
+            Text("\(Int((width * 100).rounded())) %").monospacedDigit().frame(width: 44)
           }
           GridRow {
             Text("Opacity")
