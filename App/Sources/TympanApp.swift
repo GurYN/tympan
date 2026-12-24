@@ -134,6 +134,9 @@ struct MenuContent: View {
     }
     if let version = model.updates.availableVersion {
       Button("Version \(version) Is Available…") { model.updates.openDownloadPage() }
+      if model.updates.notes != nil {
+        Button("What's New in Version \(version)…") { model.updates.openNotes() }
+      }
       Divider()
     }
 

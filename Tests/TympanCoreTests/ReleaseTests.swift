@@ -9,6 +9,25 @@ import Testing
     #expect(Release.parse(Data(file.utf8)) == Release(version: "0.6.0"))
   }
 
+  @Test func readsWhereTheNotesAre() {
+    let notes = "https://github.com/GurYN/tympan/releases/tag/v0.8.0"
+    let file = #"{"version": "0.8.0", "notes": "\#(notes)"}"#
+    #expect(Release.parse(Data(file.utf8)) == Release(version: "0.8.0", notes: URL(string: notes)))
+    #expect(Release.parse(Data(#"{"version": "0.8.0", "notes": null}"#.utf8))?.notes == nil)
+  }
+
+  @Test(arguments: [
+    "http://github.com/GurYN/tympan/releases", "https://example.com/notes",
+    "https://github.com.example.com/x", "https://user@github.com/x", "https://github.com:8443/x",
+    "file:///etc/passwd", "javascript:alert(1)", "", "not an address",
+  ])
+  func onlyOpensNotesOnASiteOfTympan(address: String) {
+    #expect(Release.notes(address) == nil)
+    // The version is still read: only the address is left out.
+    let file = #"{"version": "0.8.0", "notes": "\#(address)"}"#
+    #expect(Release.parse(Data(file.utf8)) == Release(version: "0.8.0"))
+  }
+
   @Test(arguments: [
     "", "not json", "{}", #"{"version": "soon"}"#, #"{"version": "1..2"}"#, #"{"version": 2}"#,
   ])

@@ -143,7 +143,12 @@ struct SettingsView: View {
           .onChange(of: model.settings.checksForUpdates) { model.updates.start() }
         LabeledContent(updateStatus) {
           if model.updates.availableVersion != nil {
-            Button("Download…") { model.updates.openDownloadPage() }
+            HStack {
+              if model.updates.notes != nil {
+                Button("What's New…") { model.updates.openNotes() }
+              }
+              Button("Download…") { model.updates.openDownloadPage() }
+            }
           } else {
             Button("Check Now") { Task { await model.updates.check() } }
               .disabled(model.updates.state == .checking)

@@ -18,6 +18,8 @@ final class UpdateChecker {
 
   private(set) var state: State = .unknown
   private(set) var lastChecked: Date?
+  /// The page that says what is new in the more recent version, when the website names one.
+  private(set) var notes: URL?
 
   /// The more recent version, when there is one.
   var availableVersion: String? {
@@ -73,6 +75,7 @@ final class UpdateChecker {
     let release = await Self.fetch()
     lastChecked = .now
     defaults.set(lastChecked, forKey: Self.lastCheckedKey)
+    notes = nil
     guard let release else {
       state = .failed
       log.info("Update check: the website did not answer")
@@ -80,6 +83,7 @@ final class UpdateChecker {
     }
     if release.isNewer(than: Self.installedVersion) {
       state = .available(release.version)
+      notes = release.notes
       log.info("Update check: version \(release.version, privacy: .public) is available")
     } else {
       state = .upToDate
@@ -89,6 +93,11 @@ final class UpdateChecker {
   /// Opens the website, where the download is.
   func openDownloadPage() {
     NSWorkspace.shared.open(Self.website)
+  }
+
+  /// Opens the page that says what is new, in the browser.
+  func openNotes() {
+    if let notes { NSWorkspace.shared.open(notes) }
   }
 
   /// Reads the file: no cookie, no cache, nothing kept, and nothing accepted but a small
@@ -101,6 +110,12 @@ final class UpdateChecker {
     configuration.httpShouldSetCookies = false
     let session = URLSession(configuration: configuration)
     defer { session.invalidateAndCancel() }
+    #if DEBUG
+      // To see the notice of a version file that is not on the website yet.
+      if let local = ProcessInfo.processInfo.environment["TYMPAN_LATEST_FILE"] {
+        return (try? Data(contentsOf: URL(fileURLWithPath: local))).flatMap(Release.parse)
+      }
+    #endif
     guard let (data, response) = try? await session.data(from: file),
       let http = response as? HTTPURLResponse, http.statusCode == 200,
       http.url?.scheme == "https", data.count <= 16_384

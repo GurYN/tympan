@@ -249,7 +249,9 @@ copies `latest.json` into the website's folder.
 A release does not carry the names of its functions, which halves its size. The dSYM archive
 holds them: keep it, since a crash report of that version cannot be read without it. It is not
 part of the GitHub release. The running app also reads `latest.json` from the website to say
-when a new version exists, so the website is updated only once the release is public.
+when a new version exists, so the website is updated only once the release is public. The file
+names the page of the release, which the notice of a new version opens as "What's New": the
+notes of a release are what its users read.
 
 `--publish` creates the release `v<version>` with `Tympan.dmg`. It asks for a clean working tree
 on the commit of `origin/main`, and refuses a version that already has a release: raise

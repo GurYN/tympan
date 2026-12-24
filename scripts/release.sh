@@ -13,7 +13,8 @@
 # dist/ receives:
 #   Tympan-<version>.dmg   the disk image
 #   Tympan.dmg             the same image under the name the website's permanent link expects
-#   latest.json            version, build, date, size, checksum and address, for the website
+#   latest.json            version, build, date, size, checksum, address and where the notes
+#                          are, for the website
 #   Tympan-<version>.dSYM.zip   the names of the app's functions, to read a crash report of this
 #                          version; kept here, never published
 #
@@ -146,7 +147,8 @@ cat >dist/latest.json <<EOF
   "architecture": "Apple silicon",
   "size": $size,
   "sha256": "$checksum",
-  "url": "https://github.com/$repository/releases/latest/download/Tympan.dmg"
+  "url": "https://github.com/$repository/releases/latest/download/Tympan.dmg",
+  "notes": "https://github.com/$repository/releases/tag/v$version"
 }
 EOF
 
