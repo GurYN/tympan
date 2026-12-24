@@ -30,6 +30,9 @@ public struct HistoryEntry: Identifiable, Sendable, Equatable {
   public var sourceName: String
   public var duration: Double
   public var transcript: Transcript
+  /// Its translations, by language identifier ("fr"): the translation of each sentence, by
+  /// the sentence's text.
+  public var translations: [String: [String: String]] = [:]
 }
 
 public enum HistoryError: Error, Equatable, CustomStringConvertible {
@@ -138,7 +141,66 @@ public final class HistoryStore: Sendable {
           END;
           """)
     }
+    migrator.registerMigration("v3") { db in
+      try db.execute(
+        sql: """
+          -- A translation of an entry: {"A sentence.": "Une phrase."}, one row a language.
+          CREATE TABLE translation (
+            entry INTEGER NOT NULL REFERENCES entry(id) ON DELETE CASCADE,
+            language TEXT NOT NULL,
+            lines TEXT NOT NULL,
+            PRIMARY KEY (entry, language)
+          );
+          """)
+    }
     return migrator
+  }
+
+  /// Keeps the translation of an entry into a language, in place of an earlier one.
+  public func saveTranslation(id: Int64, language: String, lines: [String: String])
+    throws(HistoryError)
+  {
+    try perform { database in
+      let json = String(decoding: try JSONEncoder().encode(lines), as: UTF8.self)
+      try database.write { db in
+        try db.execute(
+          // Nothing is kept for an entry that was deleted meanwhile.
+          sql: """
+            INSERT OR REPLACE INTO translation (entry, language, lines)
+            SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM entry WHERE id = ?)
+            """,
+          arguments: [id, language, json, id])
+      }
+    }
+  }
+
+  /// The translation of an entry into a language, empty when it has none; nil when the
+  /// entry is gone.
+  public func translation(id: Int64, language: String) throws(HistoryError) -> [String: String]? {
+    try perform { database in
+      try database.read { db in
+        guard
+          try Bool.fetchOne(db, sql: "SELECT 1 FROM entry WHERE id = ?", arguments: [id])
+            != nil
+        else { return nil }
+        guard
+          let lines = try String.fetchOne(
+            db, sql: "SELECT lines FROM translation WHERE entry = ? AND language = ?",
+            arguments: [id, language])
+        else { return [:] }
+        return try JSONDecoder().decode([String: String].self, from: Data(lines.utf8))
+      }
+    }
+  }
+
+  public func deleteTranslation(id: Int64, language: String) throws(HistoryError) {
+    try perform { database in
+      try database.write { db in
+        try db.execute(
+          sql: "DELETE FROM translation WHERE entry = ? AND language = ?",
+          arguments: [id, language])
+      }
+    }
   }
 
   /// Stores a transcription and returns its identifier.
@@ -234,11 +296,20 @@ public final class HistoryStore: Sendable {
         let words = try JSONDecoder().decode([Word].self, from: row["words"] as Data)
         let names = try JSONDecoder().decode(
           [Int: String].self, from: Data((row["speakers"] as String).utf8))
+        var translations: [String: [String: String]] = [:]
+        for kept in try Row.fetchAll(
+          db, sql: "SELECT language, lines FROM translation WHERE entry = ?", arguments: [id])
+        {
+          // A translation that cannot be read is left out: the transcript is still shown.
+          translations[kept["language"]] = try? JSONDecoder().decode(
+            [String: String].self, from: Data((kept["lines"] as String).utf8))
+        }
         return HistoryEntry(
           id: row["id"], date: row["date"],
           source: HistorySource(rawValue: row["source"]) ?? .file,
           sourceName: row["sourceName"], duration: row["duration"],
-          transcript: Transcript(text: row["text"], words: words, speakerNames: names))
+          transcript: Transcript(text: row["text"], words: words, speakerNames: names),
+          translations: translations)
       }
     }
   }

@@ -59,6 +59,26 @@ enum FilePanels {
 
   /// Asks where to save the transcript in this format, and writes it (F2.5).
   static func export(_ transcript: Transcript, as format: ExportFormat, suggestedName: String) {
+    export(as: format, suggestedName: suggestedName) {
+      try TranscriptExporter.render(transcript, as: format)
+    }
+  }
+
+  /// The same for a translation: the language is added to the name.
+  static func export(
+    _ translation: ExportedTranslation, as format: ExportFormat, suggestedName: String
+  ) {
+    export(as: format, suggestedName: suggestedName, suffix: " (\(translation.name))") {
+      try TranscriptExporter.render(
+        translated: translation.segments, language: translation.language,
+        speakerNames: translation.speakerNames, as: format)
+    }
+  }
+
+  private static func export(
+    as format: ExportFormat, suggestedName: String, suffix: String = "",
+    render: () throws -> String
+  ) {
     let panel = NSSavePanel()
     // Only the extension of a sound file is left out: a title such as "Standup 12.03",
     // given by the user, is kept whole.
@@ -66,13 +86,13 @@ enum FilePanels {
     let base =
       AudioFileReader.supportedExtensions.contains(name.pathExtension.lowercased())
       ? name.deletingPathExtension : suggestedName
-    panel.nameFieldStringValue = "\(base.isEmpty ? "transcript" : base).\(format.rawValue)"
+    panel.nameFieldStringValue =
+      "\(base.isEmpty ? "transcript" : base)\(suffix).\(format.rawValue)"
     panel.canCreateDirectories = true
     NSApp.activate(ignoringOtherApps: true)
     guard panel.runModal() == .OK, let url = panel.url else { return }
     do {
-      try TranscriptExporter.render(transcript, as: format)
-        .write(to: url, atomically: true, encoding: .utf8)
+      try render().write(to: url, atomically: true, encoding: .utf8)
     } catch {
       NSAlert(error: error).runModal()
     }
@@ -83,15 +103,23 @@ enum FilePanels {
 struct ExportMenu: View {
   let transcript: Transcript?
   let suggestedName: String
+  /// The translation shown: the export is then offered in either language.
+  var translation: ExportedTranslation?
 
   var body: some View {
     Menu {
-      ForEach(ExportFormat.allCases, id: \.self) { format in
-        Button(Self.title(format)) {
-          if let transcript {
-            FilePanels.export(transcript, as: format, suggestedName: suggestedName)
+      if let translation {
+        Section("Original") { original }
+        Section(translation.name) {
+          ForEach(ExportFormat.allCases, id: \.self) { format in
+            // A translation has no word timings.
+            Button(format == .json ? "JSON (.json)" : Self.title(format)) {
+              FilePanels.export(translation, as: format, suggestedName: suggestedName)
+            }
           }
         }
+      } else {
+        original
       }
     } label: {
       Label("Export", systemImage: "square.and.arrow.up")
@@ -109,6 +137,16 @@ struct ExportMenu: View {
     .opacity(transcript == nil ? 0.35 : 1)
     .disabled(transcript == nil)
     .help("Export the transcript")
+  }
+
+  private var original: some View {
+    ForEach(ExportFormat.allCases, id: \.self) { format in
+      Button(Self.title(format)) {
+        if let transcript {
+          FilePanels.export(transcript, as: format, suggestedName: suggestedName)
+        }
+      }
+    }
   }
 
   private static func title(_ format: ExportFormat) -> String {
@@ -135,8 +173,13 @@ struct SegmentList: View {
   /// Called with a term, what was heard instead, and whether to correct this transcript too;
   /// nil where the glossary cannot be reached.
   var onAddTerm: ((_ term: String, _ heard: String, _ corrects: Bool) -> Void)?
+  /// The translation of the sentences that have one, by their text: shown under them.
+  var translated: [String: String] = [:]
+  /// The sentences being translated: they are lit, and the first is kept in view.
+  var beingTranslated: Set<String> = []
   @State private var picking: TermPick?
   @State private var segments: [Segment] = []
+  @State private var sentences: [Sentence] = []
   /// The index, in the transcript's words, of the first word of each segment.
   @State private var firstWords: [Int] = []
   @State private var copied: Int?
@@ -147,24 +190,49 @@ struct SegmentList: View {
     return segments.lastIndex { $0.start <= player.time + 0.05 }
   }
 
+  /// The segments of the sentences being translated.
+  private var atWork: Set<Int> {
+    guard !beingTranslated.isEmpty else { return [] }
+    return sentences.reduce(into: []) { found, sentence in
+      if beingTranslated.contains(sentence.text) { found.formUnion(sentence.segments) }
+    }
+  }
+
   var body: some View {
     ScrollViewReader { proxy in
       list.onChange(of: heard) {
         guard let heard, player?.isPlaying == true else { return }
         withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(heard, anchor: .center) }
       }
+      .onChange(of: atWork.min()) {
+        guard let first = atWork.min() else { return }
+        withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(first, anchor: .center) }
+      }
     }
   }
 
   private var list: some View {
-    ScrollView {
+    // A sentence cut into several segments has its translation under the last one.
+    var under: [Int: String] = [:]
+    var dimmed: Set<Int> = []
+    let working = atWork
+    if !translated.isEmpty {
+      for sentence in sentences {
+        // A sentence said in the language asked for is its own translation: shown once.
+        guard let text = translated[sentence.text], text != sentence.text else { continue }
+        under[sentence.segments.upperBound - 1] = text
+        dimmed.formUnion(sentence.segments)
+      }
+    }
+    return ScrollView {
       LazyVStack(alignment: .leading, spacing: 2) {
         ForEach(segments.indices, id: \.self) { index in
           let speaker = segments[index].speaker
           let isEditable = onEdit != nil && firstWords.indices.contains(index)
           SegmentRow(
             segment: segments[index],
-            isHeard: heard == index,
+            translation: under[index], isTranslated: dimmed.contains(index),
+            isHeard: heard == index, isBeingTranslated: working.contains(index),
             play: player?.isAvailable == true
               ? { player?.play(from: segments[index].start) } : nil,
             // Named where the speaker changes.
@@ -205,6 +273,7 @@ struct SegmentList: View {
     }
     .task(id: transcript) {
       (segments, firstWords) = Self.segments(of: transcript)
+      sentences = Sentences.sentences(of: segments)
       copied = nil
     }
     .sheet(item: $picking) { pick in
@@ -241,11 +310,25 @@ struct SegmentList: View {
   }
 
   static func segments(of transcript: Transcript) -> ([Segment], [Int]) {
-    let segments = SubtitleSegmenter.segments(from: transcript.words)
+    let segments = SubtitleSegmenter.segments(from: transcript.words, limits: .reading)
     if segments.isEmpty, !transcript.text.isEmpty {
-      return ([Segment(text: transcript.text, start: 0, end: 0)], [])
+      // No words, so no times: the text alone, a sentence a line.
+      var lines: [Segment] = []
+      var line = ""
+      for word in transcript.text.split(whereSeparator: \.isWhitespace) {
+        line += line.isEmpty ? String(word) : " " + word
+        if let last = word.last, ".?!…".contains(last) {
+          lines.append(Segment(text: line, start: 0, end: 0))
+          line = ""
+        }
+      }
+      if !line.isEmpty { lines.append(Segment(text: line, start: 0, end: 0)) }
+      return (lines, [])
     }
-    return (segments, SubtitleSegmenter.ranges(of: transcript.words).map(\.lowerBound))
+    return (
+      segments,
+      SubtitleSegmenter.ranges(of: transcript.words, limits: .reading).map(\.lowerBound)
+    )
   }
 }
 
@@ -253,8 +336,14 @@ struct SegmentList: View {
 /// above the text: a menu that gives the passage to someone else.
 private struct SegmentRow<Choices: View>: View {
   let segment: Segment
+  /// The segment in another language, shown under it.
+  let translation: String?
+  /// True when the segment is part of a translated sentence: the original steps back.
+  let isTranslated: Bool
   /// True while this segment is being listened to.
   let isHeard: Bool
+  /// True while this segment is being translated: marked on its side, unlike the one heard.
+  let isBeingTranslated: Bool
   /// Plays the recording from this segment; nil when its sound was not kept.
   let play: (() -> Void)?
   /// Set where the speaker's name is shown.
@@ -291,12 +380,20 @@ private struct SegmentRow<Choices: View>: View {
       HStack(alignment: .firstTextBaseline, spacing: 14) {
         time
         Button(action: copy) {
-          Text(segment.text)
-            .font(.system(size: 14.5))
-            .lineSpacing(4)
-            .foregroundStyle(Theme.text)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+          VStack(alignment: .leading, spacing: 5) {
+            Text(segment.text)
+              .font(.system(size: 14.5))
+              .lineSpacing(4)
+              .foregroundStyle(isTranslated ? Theme.textSecondary : Theme.text)
+            if let translation {
+              Text(translation)
+                .font(.system(size: 14.5))
+                .lineSpacing(4)
+                .foregroundStyle(Theme.text)
+            }
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help("Click to copy this segment")
@@ -315,9 +412,15 @@ private struct SegmentRow<Choices: View>: View {
       .padding(.vertical, 8)
       .background(
         isHeard
-          ? Theme.accent.opacity(0.16) : isHovered ? Color.white.opacity(0.05) : .clear,
+          ? Theme.accent.opacity(0.16)
+          : isBeingTranslated || isHovered ? Color.white.opacity(0.05) : .clear,
         in: RoundedRectangle(cornerRadius: 8)
       )
+      .overlay(alignment: .leading) {
+        if isBeingTranslated {
+          Capsule().fill(Theme.accent).frame(width: 3).padding(.vertical, 6)
+        }
+      }
       .onHover { isHovered = $0 }
     }
   }

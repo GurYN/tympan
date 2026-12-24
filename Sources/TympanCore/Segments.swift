@@ -17,14 +17,38 @@ public struct Segment: Codable, Sendable, Equatable {
 }
 
 public enum SubtitleSegmenter {
+  /// The characters a sentence ends with.
+  static let sentenceEnds: Set<Character> = [".", "?", "!", "…", "。", "？", "！"]
+
+  /// True for a text that ends a sentence, also behind a closing quote or bracket.
+  static func endsSentence(_ text: some StringProtocol) -> Bool {
+    let closing: Set<Character> = ["\"", "'", "”", "’", "»", ")", "]", " ", "\u{A0}", "\u{202F}"]
+    guard let last = text.last(where: { !closing.contains($0) }) else { return false }
+    return sentenceEnds.contains(last)
+  }
+
   public struct Limits: Sendable, Equatable {
     /// Two lines of 42 characters.
     public var maxCharacters = 84
     public var maxDuration: Double = 7
     /// A longer silence between two words closes the segment.
     public var maxGap: Double = 1
+    /// A segment that grew too long is closed after its last comma rather than at the word
+    /// that no longer fits.
+    public var breaksAtClause = false
 
     public init() {}
+
+    /// For reading rather than subtitling: a segment is a sentence, cut only when it runs
+    /// very long or the speaker stops for a while.
+    public static var reading: Limits {
+      var limits = Limits()
+      limits.maxCharacters = 300
+      limits.maxDuration = 45
+      limits.maxGap = 3
+      limits.breaksAtClause = true
+      return limits
+    }
   }
 
   /// Groups words into segments: sentence end, silence, maximum length or duration, change
@@ -52,18 +76,24 @@ public enum SubtitleSegmenter {
     for (index, word) in words.enumerated() {
       if index > start {
         let (first, last) = (words[start], words[index - 1])
-        if length + word.text.count > limits.maxCharacters
-          || word.end - first.start > limits.maxDuration
-          || word.start - last.end > limits.maxGap
-          || word.speaker != last.speaker
-        {
+        if word.start - last.end > limits.maxGap || word.speaker != last.speaker {
           ranges.append(start..<index)
           start = index
           length = 0
+        } else if length + word.text.count > limits.maxCharacters
+          || word.end - first.start > limits.maxDuration
+        {
+          let clause =
+            limits.breaksAtClause
+            ? (start..<index).last { words[$0].text.last.map(",;:".contains) ?? false } : nil
+          let cut = clause.map { $0 + 1 } ?? index
+          ranges.append(start..<cut)
+          start = cut
+          length = words[cut..<index].reduce(0) { $0 + $1.text.count + 1 }
         }
       }
       length += word.text.count + 1
-      if let ending = word.text.last, ".?!…".contains(ending) {
+      if endsSentence(word.text) {
         ranges.append(start..<index + 1)
         start = index + 1
         length = 0

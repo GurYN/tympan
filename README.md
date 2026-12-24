@@ -15,6 +15,8 @@ download the models and to look for a new version.
 - **Speakers.** In a file or a recording, Tympan tells the speakers apart. Name them, correct a
   passage, and listen to the recording again while the transcript follows.
 - **Glossary.** Names, acronyms and words of your trade are written your way.
+- **Translation.** A transcript is translated on the Mac, by macOS, and exported in either
+  language.
 - **History.** Every transcription is kept on the Mac, with full-text search, under a title
   you can change.
 - **25 European languages**, recognised as you speak.
@@ -48,6 +50,10 @@ three kinds of network requests, and none of them carries anything you said:
 - once a day, Tympan reads the current version number from `tympan.vincidev.com/latest.json`, to
   say when a new version exists. Nothing is sent, nothing is installed by itself, and Settings
   turns it off.
+
+A transcript is translated by macOS, on the Mac. The first time a language is used macOS may
+download it, after asking: a fourth kind of request, made by the system, that carries no text
+either.
 
 The history is a file on the Mac, readable by its owner only, and can be turned off. Sound is
 thrown away once transcribed, except when speakers are told apart: the recording then stays
@@ -122,6 +128,18 @@ letter by letter, and each term can list what the model writes instead when it h
 and at ease"). Whole words only, compared without case, accents or punctuation. In the
 history, the book button of a line, or a right click, adds a term from the words that came out
 wrong, and corrects that transcript.
+
+The Translate button above a transcript of the history lists the languages macOS translates
+into. The language of the transcript is recognised from its text, sentence by sentence, so a
+meeting held in several languages is translated from each, and what is already in the language
+asked for stays as it is. The translation is shown under each sentence, kept with the
+transcript, and offered by the Export menu beside the original; a translation has no word
+timings, so a long sentence becomes subtitles that share its time. Several transcripts are
+translated one after the other, and the list says which one is at work and which ones wait.
+The terms of the glossary are left untranslated from macOS 26.4. macOS translates 13 of the
+model's 25 languages: not Bulgarian, Croatian, Czech, Estonian, Greek, Hungarian, Latvian,
+Lithuanian, Maltese, Romanian, Slovak or Slovenian. From macOS 26 a translation goes on with
+the window closed; on macOS 15, closing the window stops it.
 
 Settings also offers Phonon-2.5 English, an English-only model downloaded on demand, and can
 unload the model after a time without use.

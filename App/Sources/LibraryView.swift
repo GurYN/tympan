@@ -20,6 +20,10 @@ struct LibraryView: View {
   @State private var didCopy = false
   @State private var showsSpeakers = true
   @State private var player = TranscriptPlayer()
+  /// The segments of the entry shown, as the transcript lists them.
+  @State private var entrySegments: [Segment] = []
+  /// The language shown under the transcript, when the entry is kept in one.
+  @State private var shownLanguage: String?
   @State private var isOnScreen = false
   /// The title being typed, if any. It lives here, not in the title's own view, so that
   /// choosing another entry keeps what was typed, under the entry it was typed for.
@@ -45,6 +49,7 @@ struct LibraryView: View {
 
   private var files: FileTranscriptionCenter { model.files }
   private var history: HistoryCenter { model.history }
+  private var translator: Translator { model.translator }
 
   private struct ReloadKey: Equatable {
     var query: String
@@ -75,7 +80,8 @@ struct LibraryView: View {
     .background(ThemedWindow())
     .windowVisibility($isOnScreen)
     .preferredColorScheme(.dark)
-    .frame(minWidth: 820, minHeight: 500)
+    // Wide enough for every button above a transcript, Speakers included.
+    .frame(minWidth: 860, minHeight: 500)
     .overlay {
       if isDropTargeted {
         RoundedRectangle(cornerRadius: 12)
@@ -103,16 +109,30 @@ struct LibraryView: View {
     .task(id: EntryKey(selection: files.selection, revision: history.revision)) {
       guard case .entry(let id) = files.selection else {
         entry = nil
+        entrySegments = []
         return
       }
       entry = history.entry(id: id)
+      entrySegments = entry.map { SegmentList.segments(of: $0.transcript).0 } ?? []
       // Deleted, or purged by the retention.
       if entry == nil { files.selection = nil }
     }
     .task(id: entry?.id) {
       player.load(entry.flatMap { history.audioURL(for: $0.id) })
+      // A kept translation comes back with its transcript. One that is being made for
+      // another entry goes on, and is kept when it is done.
+      shownLanguage =
+        translator.language(of: entry?.id)
+        ?? entry?.translations.keys.min { Translator.name(of: $0) < Translator.name(of: $1) }
     }
     .onDisappear { player.pause() }
+    // The translator asks a window for a session when macOS has a language to download.
+    .onAppear { translator.windows += 1 }
+    .onDisappear { translator.windows -= 1 }
+    .onChange(of: entry?.id) { old, _ in translator.forgetFailure(of: old) }
+    .translationTask(translator.configuration) { session in
+      await translator.run(session)
+    }
   }
 
   // MARK: Left column
@@ -205,16 +225,18 @@ struct LibraryView: View {
             if !summaries.isEmpty {
               sectionTitle("History")
               ForEach(summaries) { summary in
-                row(.entry(summary.id)) { SummaryRow(summary: summary, isOnScreen: isOnScreen) }
-                  .contextMenu {
-                    Button("Rename") {
-                      startRenaming(
-                        summary.id,
-                        title: Self.title(source: summary.source, name: summary.sourceName))
-                      files.selection = .entry(summary.id)
-                    }
-                    Button("Delete", role: .destructive) { history.delete(id: summary.id) }
+                row(.entry(summary.id)) {
+                  SummaryRow(summary: summary, isOnScreen: isOnScreen, translator: translator)
+                }
+                .contextMenu {
+                  Button("Rename") {
+                    startRenaming(
+                      summary.id,
+                      title: Self.title(source: summary.source, name: summary.sourceName))
+                    files.selection = .entry(summary.id)
                   }
+                  Button("Delete", role: .destructive) { history.delete(id: summary.id) }
+                }
               }
             }
           }
@@ -342,19 +364,40 @@ struct LibraryView: View {
         }
       } label: {
         Label(didCopy ? "Copied" : "Copy", systemImage: didCopy ? "checkmark" : "doc.on.doc")
+          .fixedSize()
       }
       .buttonStyle(TileButtonStyle(tint: didCopy ? Theme.accent : Theme.text))
       .disabled(shownTranscript == nil)
       .help("Copy the whole transcript")
 
       ExportMenu(
-        transcript: shownTranscript?.transcript, suggestedName: shownTranscript?.name ?? "")
+        transcript: shownTranscript?.transcript, suggestedName: shownTranscript?.name ?? "",
+        translation: exportedTranslation)
+
+      TranslateMenu(
+        translator: translator,
+        kept: entry.map { Array($0.translations.keys) },
+        shown: shownLines.isEmpty ? nil : shownLanguage,
+        choose: translate,
+        copy: {
+          guard let exportedTranslation else { return }
+          Clipboard.copy(exportedTranslation.segments.map(\.text).joined(separator: "\n"))
+          flashCopied()
+        },
+        showOriginal: { shownLanguage = nil },
+        delete: {
+          guard let entry, let shownLanguage else { return }
+          translator.stop(entry.id, keeping: false)
+          history.deleteTranslation(id: entry.id, language: shownLanguage)
+          self.shownLanguage = nil
+        })
 
       if let entry, !entry.transcript.speakers.isEmpty {
         Button {
           showsSpeakers.toggle()
         } label: {
           Label("Speakers", systemImage: "person.2")
+            .fixedSize()
         }
         .buttonStyle(TileButtonStyle(tint: showsSpeakers ? Theme.accent : Theme.text))
         .help(showsSpeakers ? "Hide the speakers panel" : "Name and merge the speakers")
@@ -385,6 +428,41 @@ struct LibraryView: View {
     }
     .padding(.horizontal, 16)
     .frame(height: 52)
+  }
+
+  /// The sentences of the entry in the language shown: the ones kept, and the ones that are
+  /// being translated.
+  private var shownLines: [String: String] {
+    guard let entry, let shownLanguage else { return [:] }
+    var lines = entry.translations[shownLanguage] ?? [:]
+    if translator.workingLanguage(of: entry.id) == shownLanguage {
+      lines.merge(translator.lines) { _, new in new }
+    }
+    return lines
+  }
+
+  private var exportedTranslation: ExportedTranslation? {
+    guard let entry, let shownLanguage, !shownLines.isEmpty else { return nil }
+    return ExportedTranslation(
+      language: shownLanguage, name: Translator.name(of: shownLanguage),
+      segments: Sentences.translated(entrySegments, lines: shownLines),
+      speakerNames: entry.transcript.speakerNames)
+  }
+
+  /// Shows the entry in a language, translating the sentences it does not have yet.
+  private func translate(into language: Locale.Language) {
+    guard let entry else { return }
+    let identifier = language.minimalIdentifier
+    shownLanguage = identifier
+    translator.translate(
+      entry: entry.id, segments: entrySegments, into: language,
+      leaving: model.settings.glossary.map(\.term),
+      kept: { [history] in history.translation(id: entry.id, language: identifier) },
+      keep: { [history] lines in
+        history.saveTranslation(id: entry.id, language: identifier, lines: lines)
+        // Shown at once: the entry is read again a moment later.
+        if self.entry?.id == entry.id { self.entry?.translations[identifier] = lines }
+      })
   }
 
   private func flashCopied() {
@@ -521,12 +599,21 @@ struct LibraryView: View {
       .padding(.horizontal, 28)
       .padding(.bottom, 16)
       Rectangle().fill(Theme.stroke).frame(height: 1)
+      TranslationLine(
+        translator: translator, entry: entry?.id,
+        shown: shownLines.isEmpty ? nil : shownLanguage,
+        missing: shownLines.isEmpty
+          ? 0
+          : Sentences.missing(in: entrySegments, lines: shownLines))
       // Only a kept transcript has a recording to listen to.
       let listens = onEdit != nil && player.isAvailable
       HStack(spacing: 0) {
         SegmentList(
           transcript: transcript, onEdit: onEdit, player: listens ? player : nil,
-          onAddTerm: onAddTerm)
+          onAddTerm: onAddTerm, translated: shownLines,
+          beingTranslated: entry != nil
+            && translator.workingLanguage(of: entry?.id) == shownLanguage
+            ? translator.atWork : [])
         if showsSpeakers, let onEdit, !transcript.speakers.isEmpty {
           Rectangle().fill(Theme.stroke).frame(width: 1)
           // A name being typed belongs to this transcript, not to the next one shown.
@@ -721,6 +808,38 @@ private struct SummaryRow: View {
   let summary: HistorySummary
   /// Whether the window can be seen: the date only follows the clock while it can.
   let isOnScreen: Bool
+  let translator: Translator
+
+  /// Shown in place of the date while the entry is translated, or waits to be.
+  @ViewBuilder private var translation: some View {
+    switch translator.state(of: summary.id) {
+    case .working(let language):
+      Label("\(Int((translator.share * 100).rounded())) %", systemImage: "translate")
+        .font(.system(size: 11, weight: .medium).monospacedDigit())
+        .foregroundStyle(Theme.accent)
+        .help("Being translated into \(language)")
+        .accessibilityLabel("Being translated into \(language)")
+    case .stopping:
+      Label("Stopping", systemImage: "translate")
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(Theme.textSecondary)
+    case .waiting(let language):
+      Label("Waiting", systemImage: "clock")
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(Theme.textSecondary)
+        .help("Waiting to be translated into \(language)")
+        .accessibilityLabel("Waiting to be translated into \(language)")
+    case .idle, .failed:
+      EmptyView()
+    }
+  }
+
+  private var isTranslated: Bool {
+    switch translator.state(of: summary.id) {
+    case .working, .stopping, .waiting: true
+    case .idle, .failed: false
+    }
+  }
 
   private var date: some View {
     Text(summary.date.formatted(.relative(presentation: .named)))
@@ -742,7 +861,9 @@ private struct SummaryRow: View {
           Spacer(minLength: 4)
           // "5 minutes ago" is only true for a minute: while the window can be seen the text is
           // written again every minute, and once more each time the window comes back.
-          if isOnScreen {
+          if isTranslated {
+            translation.labelStyle(.titleAndIcon).lineLimit(1).fixedSize()
+          } else if isOnScreen {
             TimelineView(.everyMinute) { _ in
               date
             }

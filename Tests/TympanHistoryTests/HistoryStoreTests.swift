@@ -16,6 +16,33 @@ import TympanCore
     Date(timeIntervalSince1970: 1_800_000_000 + Double(offset) * 86_400)
   }
 
+  @Test func aTranslationIsKeptByLanguageAndGoesWithItsEntry() throws {
+    let store = try HistoryStore()
+    let id = try store.add(source: .dictation, duration: 2, transcript: transcript("Good day."))
+    #expect(try store.entry(id: id)?.translations == [:])
+
+    try store.saveTranslation(id: id, language: "fr", lines: ["Good day.": "Bonne journée."])
+    try store.saveTranslation(id: id, language: "de", lines: ["Good day.": "Guten Tag."])
+    try store.saveTranslation(id: id, language: "fr", lines: ["Good day.": "Bonjour."])
+    #expect(
+      try store.entry(id: id)?.translations == [
+        "fr": ["Good day.": "Bonjour."], "de": ["Good day.": "Guten Tag."],
+      ])
+
+    try store.deleteTranslation(id: id, language: "de")
+    #expect(try store.entry(id: id)?.translations.keys.sorted() == ["fr"])
+
+    #expect(try store.translation(id: id, language: "fr") == ["Good day.": "Bonjour."])
+    #expect(try store.translation(id: id, language: "de") == [:])
+
+    try store.delete(id: id)
+    // Kept for an entry that is gone: nothing happens.
+    try store.saveTranslation(id: id, language: "fr", lines: ["Good day.": "Bonjour."])
+    #expect(try store.translation(id: id, language: "fr") == nil)
+    let other = try store.add(source: .dictation, duration: 2, transcript: transcript("Hello."))
+    #expect(try store.entry(id: other)?.translations == [:])
+  }
+
   @Test func keepsDateSourceDurationTextAndWords() throws {
     let store = try HistoryStore()
     let spoken = transcript("Bonjour à tous, ceci est un essai.")

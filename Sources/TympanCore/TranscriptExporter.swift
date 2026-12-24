@@ -27,6 +27,76 @@ public enum TranscriptExporter {
     }
   }
 
+  /// Contents of the `.json` file of a translation: it has no word timings.
+  struct TranslatedDocument: Codable {
+    var language: String
+    var text: String
+    var segments: [Segment]
+    var speakers: [String: String]?
+  }
+
+  /// Renders a translation: the segments of `Sentences.translated`, in the language named.
+  public static func render(
+    translated segments: [Segment], language: String, speakerNames: [Int: String] = [:],
+    as format: ExportFormat
+  ) throws -> String {
+    let names: (Int) -> String = { speakerNames[$0] ?? "Speaker \($0)" }
+    let text = segments.map(\.text).joined(separator: " ")
+    switch format {
+    case .txt: return text + "\n"
+    case .srt: return srt(cues(from: segments), names: names)
+    case .vtt: return vtt(cues(from: segments), names: names)
+    case .json:
+      let speakers = Set(segments.compactMap(\.speaker))
+      let document = TranslatedDocument(
+        language: language, text: text, segments: segments,
+        speakers: speakers.isEmpty
+          ? nil : Dictionary(uniqueKeysWithValues: speakers.map { (String($0), names($0)) }))
+      let encoder = JSONEncoder()
+      encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+      return String(decoding: try encoder.encode(document), as: UTF8.self) + "\n"
+    }
+  }
+
+  /// Cuts sentences into subtitles of two lines at most. A translation has no word timings:
+  /// each piece takes a share of the sentence's time in proportion to its length.
+  static func cues(from segments: [Segment], maxCharacters: Int = 84) -> [Segment] {
+    segments.flatMap { segment -> [Segment] in
+      let pieces = pieces(of: segment.text, maxCharacters: maxCharacters)
+      // Without a duration there is no time to share out.
+      guard pieces.count > 1, segment.end > segment.start else { return [segment] }
+      let total = Double(pieces.reduce(0) { $0 + $1.count })
+      var done = 0.0
+      return pieces.map { piece in
+        let start = segment.start + (segment.end - segment.start) * done / total
+        done += Double(piece.count)
+        let end = segment.start + (segment.end - segment.start) * done / total
+        return Segment(text: piece, start: start, end: end, speaker: segment.speaker)
+      }
+    }
+  }
+
+  /// The text in pieces of `maxCharacters` at most, cut between words where there are any.
+  static func pieces(of text: String, maxCharacters: Int) -> [String] {
+    guard text.count > maxCharacters else { return [text] }
+    var pieces: [String] = []
+    var current = ""
+    for word in text.split(separator: " ") {
+      if !current.isEmpty, current.count + 1 + word.count > maxCharacters {
+        pieces.append(current)
+        current = ""
+      }
+      current += current.isEmpty ? String(word) : " " + word
+      // A language written without spaces, or one very long word.
+      while current.count > maxCharacters {
+        pieces.append(String(current.prefix(maxCharacters)))
+        current = String(current.dropFirst(maxCharacters))
+      }
+    }
+    if !current.isEmpty { pieces.append(current) }
+    return pieces
+  }
+
   /// A subtitle names its speaker where the speaker changes: "[John] …".
   static func srt(_ segments: [Segment], names: (Int) -> String = { "Speaker \($0)" }) -> String {
     segments.enumerated().map { index, segment in

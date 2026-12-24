@@ -43,6 +43,8 @@ final class AppModel {
   var settings: AppSettings
   let models: ModelManager
   let history: HistoryCenter
+  /// Translates transcripts of the history; it outlives the window that asks.
+  let translator = Translator()
   let files: FileTranscriptionCenter
   let capture: CaptureSession
   let updates: UpdateChecker

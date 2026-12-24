@@ -147,6 +147,19 @@ final class HistoryCenter {
     run { try $0.update(id: id, transcript: transcript) }
   }
 
+  func saveTranslation(id: Int64, language: String, lines: [String: String]) {
+    run { try $0.saveTranslation(id: id, language: language, lines: lines) }
+  }
+
+  /// The translation of an entry into a language; nil when the entry is gone.
+  func translation(id: Int64, language: String) -> [String: String]? {
+    (try? store?.translation(id: id, language: language)) ?? nil
+  }
+
+  func deleteTranslation(id: Int64, language: String) {
+    run { try $0.deleteTranslation(id: id, language: language) }
+  }
+
   func rename(id: Int64, to name: String) {
     run { try $0.rename(id: id, to: name) }
   }
