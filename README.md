@@ -24,7 +24,7 @@ download the models and to look for a new version.
 - **25 European languages**, recognised as you speak.
 - **Command line.** The `tympan` tool transcribes files too.
 
-Tympan is free, open source, and at version 0.8: it works, and it is young.
+Tympan is free, open source, and at version 0.9: it works, and it is young.
 
 ## Install
 
@@ -153,6 +153,8 @@ once two readings agree on it, and the words still in doubt are shown fainter af
 follow the speaker by about a second and a half, and the language spoken is recognised
 sentence by sentence, so a speaker who changes language is followed. While words come the
 controls leave the window with the pointer, so a shared screen shows nothing but the text.
+Its Appearance panel sets the size of the text, the width of the window, how see-through it
+is and how much it blurs what lies behind.
 When it stops, what was said is kept in the history like any transcription, without its
 sound, unless Settings says otherwise; its translation is made again from there in a click.
 Live translation needs macOS 26, and languages macOS has already downloaded.

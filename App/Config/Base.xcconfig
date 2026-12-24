@@ -6,7 +6,7 @@ PRODUCT_BUNDLE_IDENTIFIER = com.vincidev.tympan
 // settings, and leaves those of the installed Tympan alone.
 PRODUCT_NAME[config=Debug] = Tympan Dev
 PRODUCT_BUNDLE_IDENTIFIER[config=Debug] = com.vincidev.tympan.dev
-MARKETING_VERSION = 0.8.0
+MARKETING_VERSION = 0.9.0
 // Builds made by scripts/release.sh carry the date and time of their commit instead.
 CURRENT_PROJECT_VERSION = 1
 SWIFT_VERSION = 6.0
