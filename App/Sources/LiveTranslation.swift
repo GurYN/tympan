@@ -595,6 +595,12 @@ private struct LiveTranslationView: View {
 
   private var live: LiveTranslation { model.live }
   private var languages: [Locale.Language] { model.translator.languages }
+  /// Under three quarters, words are lost on a light page behind the window.
+  private static let shades = [1, 0.95, 0.9, 0.85, 0.8, 0.75]
+  /// The opacity in use: one of those offered.
+  private var shade: Double {
+    Self.shades.min { abs($0 - opacity) < abs($1 - opacity) } ?? 1
+  }
   /// While words are shown, the controls leave the screen with the pointer.
   private var showsControls: Bool { !live.isActive || model.livePanel.isPointerInside }
 
@@ -618,11 +624,18 @@ private struct LiveTranslationView: View {
     // Up to the top edge: the window's title bar is empty, and its buttons sit in the controls.
     .ignoresSafeArea()
     // Over a see-through background the words keep an edge of their own.
-    .shadow(color: .black.opacity(opacity < 1 ? 0.8 : 0), radius: 2, y: 1)
+    .shadow(color: .black.opacity(shade < 1 ? 0.8 : 0), radius: 2, y: 1)
     .animation(.easeOut(duration: 0.2), value: showsControls)
     .onChange(of: live.isActive) { model.livePanel.showButtons() }
-    .onChange(of: opacity, initial: true) { model.livePanel.setSeeThrough(opacity < 1) }
-    .background(Theme.background.opacity(opacity).ignoresSafeArea())
+    .onChange(of: shade, initial: true) { model.livePanel.setSeeThrough(shade < 1) }
+    // What lies behind is blurred before it shows through, so the words stand out of it.
+    .background(
+      ZStack {
+        if shade < 1 { BehindWindowBlur() }
+        Theme.background.opacity(shade)
+      }
+      .ignoresSafeArea()
+    )
     .preferredColorScheme(.dark)
     .task {
       await model.translator.loadLanguages()
@@ -682,10 +695,10 @@ private struct LiveTranslationView: View {
       .fixedSize()
       .help("Window Width")
       Menu {
-        ForEach([1, 0.85, 0.7, 0.5, 0.3], id: \.self) { level in
+        ForEach(Self.shades, id: \.self) { level in
           Toggle(
-            level == 1 ? "Opaque" : "\(Int(level * 100)) %",
-            isOn: Binding(get: { opacity == level }, set: { _ in opacity = level }))
+            level == 1 ? "Opaque" : "\(Int((level * 100).rounded())) %",
+            isOn: Binding(get: { shade == level }, set: { _ in opacity = level }))
         }
       } label: {
         Image(systemName: "circle.lefthalf.filled")
@@ -817,6 +830,19 @@ private struct LiveTranslationView: View {
     .padding(24)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
+}
+
+/// Blurs what lies behind the window.
+private struct BehindWindowBlur: NSViewRepresentable {
+  func makeNSView(context: Context) -> NSVisualEffectView {
+    let view = NSVisualEffectView()
+    view.material = .hudWindow
+    view.blendingMode = .behindWindow
+    view.state = .active
+    return view
+  }
+
+  func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
 private struct LiveLine: View {
