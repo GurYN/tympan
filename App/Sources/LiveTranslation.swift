@@ -576,6 +576,8 @@ private struct LiveTranslationView: View {
       .opacity(showsControls ? 1 : 0)
       .allowsHitTesting(showsControls)
     }
+    // Up to the top edge: the window's title bar is empty, and its buttons sit in the controls.
+    .ignoresSafeArea()
     .animation(.easeOut(duration: 0.2), value: showsControls)
     .onChange(of: live.isActive) { model.livePanel.showButtons() }
     .background(Theme.background)
@@ -657,7 +659,7 @@ private struct LiveTranslationView: View {
           ForEach(sources, id: \.self) { Text($0.name).tag($0) }
         }
         .labelsHidden()
-        .frame(maxWidth: 190)
+        .fixedSize()
         Image(systemName: "arrow.right").foregroundStyle(Theme.textTertiary)
         Picker("Language", selection: $language) {
           ForEach(languages, id: \.minimalIdentifier) {
@@ -665,7 +667,7 @@ private struct LiveTranslationView: View {
           }
         }
         .labelsHidden()
-        .frame(maxWidth: 160)
+        .fixedSize()
         Spacer(minLength: 8)
         display
         Button("Start") {
