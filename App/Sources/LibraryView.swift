@@ -615,7 +615,8 @@ struct LibraryView: View {
           onAddTerm: onAddTerm, translated: shownLines,
           beingTranslated: entry != nil
             && translator.workingLanguage(of: entry?.id) == shownLanguage
-            ? translator.atWork : [])
+            ? translator.atWork : [],
+          searched: entry == nil ? "" : query)
         if showsSpeakers, let onEdit, !transcript.speakers.isEmpty {
           Rectangle().fill(Theme.stroke).frame(width: 1)
           // A name being typed belongs to this transcript, not to the next one shown.

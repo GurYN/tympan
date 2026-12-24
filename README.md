@@ -137,7 +137,7 @@ transcript, and offered by the Export menu beside the original; a translation ha
 timings, so a long sentence becomes subtitles that share its time. Several transcripts are
 translated one after the other, and the list says which one is at work and which ones wait.
 The search of the history also finds a transcript by what its translations say, and shows it
-in that language.
+in that language; what was searched is lit in the transcript, and brought into view.
 The terms of the glossary are left untranslated from macOS 26.4. macOS translates 13 of the
 model's 25 languages: not Bulgarian, Croatian, Czech, Estonian, Greek, Hungarian, Latvian,
 Lithuanian, Maltese, Romanian, Slovak or Slovenian. From macOS 26 a translation goes on with

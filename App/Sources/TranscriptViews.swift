@@ -177,6 +177,9 @@ struct SegmentList: View {
   var translated: [String: String] = [:]
   /// The sentences being translated: they are lit, and the first is kept in view.
   var beingTranslated: Set<String> = []
+  /// What the history is searched for: lit where the transcript or its translation says it,
+  /// and the first place is brought into view.
+  var searched = ""
   @State private var picking: TermPick?
   @State private var segments: [Segment] = []
   @State private var sentences: [Sentence] = []
@@ -188,6 +191,16 @@ struct SegmentList: View {
   private var heard: Int? {
     guard let player, player.isAvailable, player.isPlaying || player.time > 0 else { return nil }
     return segments.lastIndex { $0.start <= player.time + 0.05 }
+  }
+
+  /// Brings the first line that says what is searched into view.
+  private func showFound(_ proxy: ScrollViewProxy) {
+    guard !searched.isEmpty else { return }
+    let says = { (text: String) in !SearchHighlight.ranges(of: searched, in: text).isEmpty }
+    let inTranslation = sentences.first { translated[$0.text].map(says) == true }?.segments.last
+    let inText = segments.firstIndex { says($0.text) }
+    guard let found = [inText, inTranslation].compactMap({ $0 }).min() else { return }
+    proxy.scrollTo(found, anchor: .center)
   }
 
   /// The segments of the sentences being translated.
@@ -204,6 +217,8 @@ struct SegmentList: View {
         guard let heard, player?.isPlaying == true else { return }
         withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(heard, anchor: .center) }
       }
+      .onChange(of: segments) { showFound(proxy) }
+      .onChange(of: searched) { showFound(proxy) }
       .onChange(of: atWork.min()) {
         guard let first = atWork.min() else { return }
         withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(first, anchor: .center) }
@@ -232,6 +247,7 @@ struct SegmentList: View {
           SegmentRow(
             segment: segments[index],
             translation: under[index], isTranslated: dimmed.contains(index),
+            searched: searched,
             isHeard: heard == index, isBeingTranslated: working.contains(index),
             play: player?.isAvailable == true
               ? { player?.play(from: segments[index].start) } : nil,
@@ -340,6 +356,20 @@ private struct SegmentRow<Choices: View>: View {
   let translation: String?
   /// True when the segment is part of a translated sentence: the original steps back.
   let isTranslated: Bool
+  /// What the history is searched for, lit in the text.
+  var searched = ""
+
+  /// A text with what is searched lit in it.
+  private func lit(_ text: String) -> AttributedString {
+    var lit = AttributedString(text)
+    guard !searched.isEmpty else { return lit }
+    for found in SearchHighlight.ranges(of: searched, in: text) {
+      guard let range = Range(found, in: lit) else { continue }
+      lit[range].backgroundColor = Theme.accent.opacity(0.45)
+      lit[range].foregroundColor = .white
+    }
+    return lit
+  }
   /// True while this segment is being listened to.
   let isHeard: Bool
   /// True while this segment is being translated: marked on its side, unlike the one heard.
@@ -381,12 +411,12 @@ private struct SegmentRow<Choices: View>: View {
         time
         Button(action: copy) {
           VStack(alignment: .leading, spacing: 5) {
-            Text(segment.text)
+            Text(lit(segment.text))
               .font(.system(size: 14.5))
               .lineSpacing(4)
               .foregroundStyle(isTranslated ? Theme.textSecondary : Theme.text)
             if let translation {
-              Text(translation)
+              Text(lit(translation))
                 .font(.system(size: 14.5))
                 .lineSpacing(4)
                 .foregroundStyle(Theme.text)
