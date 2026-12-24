@@ -673,6 +673,8 @@ private struct LiveTranslationView: View {
   private var languages: [Locale.Language] { model.translator.languages }
   /// How much what shows through is blurred, 0 to 1.
   @AppStorage("liveBlur") private var blur = LiveLook.blur
+  /// Whether the bar says how far behind the speaker the words are shown.
+  @AppStorage("liveShowsDelay") private var showsDelay = true
   @State private var showsBackground = false
   /// The width of the window as a share of its screen, while the slider sets it.
   @State private var width = 0.5
@@ -799,6 +801,11 @@ private struct LiveTranslationView: View {
             .disabled(shade >= 1)
           }
           GridRow {
+            Toggle("Show the delay behind the speaker", isOn: $showsDelay)
+              .toggleStyle(.checkbox)
+              .gridCellColumns(3)
+          }
+          GridRow {
             Button("Reset") {
               textSize = LiveLook.textSize
               opacity = LiveLook.opacity
@@ -842,19 +849,17 @@ private struct LiveTranslationView: View {
           .foregroundStyle(Theme.textSecondary)
           .lineLimit(1)
         Spacer(minLength: 8)
-        #if DEBUG
-          // How far behind the speaker the words are shown: for those who tune it.
-          if let last = live.lastDelay, let average = live.averageDelay {
-            Text(
-              verbatim: String(
-                format: "%.1f–%.1f s behind · %.1f s on average",
-                last.lowerBound, last.upperBound, average)
-            )
-            .font(.system(size: 11).monospacedDigit())
-            .foregroundStyle(Theme.textTertiary)
-            .lineLimit(1)
-          }
-        #endif
+        // How far behind the speaker the words are shown, for those who want to know.
+        if showsDelay, let last = live.lastDelay, let average = live.averageDelay {
+          Text(
+            verbatim: String(
+              format: "%.1f–%.1f s behind · %.1f s on average",
+              last.lowerBound, last.upperBound, average)
+          )
+          .font(.system(size: 11).monospacedDigit())
+          .foregroundStyle(Theme.textTertiary)
+          .lineLimit(1)
+        }
         display
         Button("Stop") { Task { await live.stop() } }
       } else {
