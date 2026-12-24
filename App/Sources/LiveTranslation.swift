@@ -491,6 +491,36 @@ final class LiveTranslationPanel: NSObject, NSWindowDelegate {
     isPointerInside = panel.frame.contains(NSEvent.mouseLocation)
   }
 
+  /// Widths offered for the window, as shares of the screen it is on.
+  enum Width: CaseIterable {
+    case narrow, medium, wide
+
+    var title: String {
+      switch self {
+      case .narrow: "Narrow"
+      case .medium: "Medium"
+      case .wide: "Wide"
+      }
+    }
+
+    var share: Double {
+      switch self {
+      case .narrow: 0.4
+      case .medium: 0.62
+      case .wide: 0.9
+      }
+    }
+  }
+
+  /// Gives the window one of the widths offered, centred on its screen, at the height it has.
+  func resize(to width: Width) {
+    guard let panel, let area = (panel.screen ?? NSScreen.main)?.visibleFrame else { return }
+    var frame = panel.frame
+    frame.size.width = max(panel.minSize.width, (area.width * width.share).rounded())
+    frame.origin.x = (area.midX - frame.width / 2).rounded()
+    panel.setFrame(frame, display: true, animate: true)
+  }
+
   // The names AppKit calls on the owner of a tracking area.
   @objc(mouseEntered:) func mouseEntered(with event: NSEvent) { isPointerInside = true }
   @objc(mouseExited:) func mouseExited(with event: NSEvent) { isPointerInside = false }
@@ -523,7 +553,7 @@ final class LiveTranslationPanel: NSObject, NSWindowDelegate {
     panel.isReleasedWhenClosed = false
     panel.becomesKeyOnlyIfNeeded = true
     panel.backgroundColor = NSColor(Theme.background)
-    panel.minSize = NSSize(width: 460, height: 180)
+    panel.minSize = NSSize(width: 560, height: 140)
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     panel.delegate = self
     let content = NSHostingView(rootView: LiveTranslationView(model: model))
@@ -604,28 +634,54 @@ private struct LiveTranslationView: View {
     }
   }
 
-  /// What is shown, changed before or while the words come.
+  /// What is shown and kept, changed before or while the words come: each choice is a button
+  /// of its own, lit when it is on.
   private var display: some View {
-    Menu {
-      Toggle("Show What Was Said", isOn: $showsOriginal)
-      Divider()
-      Button("Larger Text") { textSize = min(48, textSize + 2) }.disabled(textSize >= 48)
-      Button("Smaller Text") { textSize = max(14, textSize - 2) }.disabled(textSize <= 14)
-      Divider()
-      Toggle(
-        "Keep What Was Said in the History",
-        isOn: Binding(
-          get: { model.settings.historyKeepsLive },
-          set: { model.settings.historyKeepsLive = $0 })
-      )
+    HStack(spacing: 12) {
+      option(
+        "text.bubble", isOn: showsOriginal,
+        help: showsOriginal ? "Hide What Was Said" : "Show What Was Said"
+      ) { showsOriginal.toggle() }
+      option(
+        "clock.arrow.circlepath", isOn: model.settings.historyKeepsLive,
+        help: model.settings.historyKeepsLive
+          ? "What Was Said Is Kept in the History" : "What Was Said Is Not Kept"
+      ) { model.settings.historyKeepsLive.toggle() }
       .disabled(model.settings.historyRetention == .none)
-    } label: {
-      Image(systemName: "textformat.size")
+      Menu {
+        Button("Larger Text") { textSize = min(48, textSize + 2) }.disabled(textSize >= 48)
+        Button("Smaller Text") { textSize = max(14, textSize - 2) }.disabled(textSize <= 14)
+      } label: {
+        Image(systemName: "textformat.size")
+      }
+      .menuStyle(.borderlessButton)
+      .menuIndicator(.hidden)
+      .fixedSize()
+      .help("Text Size")
+      Menu {
+        ForEach(LiveTranslationPanel.Width.allCases, id: \.self) { width in
+          Button(width.title) { model.livePanel.resize(to: width) }
+        }
+      } label: {
+        Image(systemName: "arrow.left.and.right")
+      }
+      .menuStyle(.borderlessButton)
+      .menuIndicator(.hidden)
+      .fixedSize()
+      .help("Window Width")
     }
-    .menuStyle(.borderlessButton)
-    .menuIndicator(.hidden)
-    .fixedSize()
-    .help("Display")
+  }
+
+  private func option(
+    _ symbol: String, isOn: Bool, help: String, action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      Image(systemName: symbol)
+        .foregroundStyle(isOn ? Theme.accent : Theme.textTertiary)
+    }
+    .buttonStyle(.borderless)
+    .help(help)
+    .accessibilityLabel(help)
   }
 
   @ViewBuilder private var controls: some View {
