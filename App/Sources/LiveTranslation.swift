@@ -43,6 +43,18 @@ final class LiveTranslation {
     var translation: String?
     /// Why the sentence stays as it was said, when it does.
     var note: String?
+    /// True while the sentence is still being said: its end will follow.
+    var isOpen = false
+  }
+
+  /// What the speaker said, as it comes out of the engine.
+  private struct Said {
+    var text: String
+    /// False for the beginning of a sentence that is still being said.
+    var isWhole: Bool
+    /// When the first and the last of the newest words were said, in seconds of sound.
+    var from: Double
+    var to: Double
   }
 
   private(set) var state: State = .idle
@@ -50,8 +62,9 @@ final class LiveTranslation {
   private(set) var target: Locale.Language?
   /// The last sentences, oldest first.
   private(set) var lines: [Line] = []
-  /// How far behind the speaker the last sentence was shown, in seconds, and on average.
-  private(set) var lastDelay: Double?
+  /// How far behind the speaker the newest words were shown, in seconds: the last of them,
+  /// the first of them, and the first on average.
+  private(set) var lastDelay: ClosedRange<Double>?
   private(set) var averageDelay: Double?
   /// Loudness of the sound heard, 0 to 1.
   private(set) var level: Float = 0
@@ -72,6 +85,9 @@ final class LiveTranslation {
   @ObservationIgnored private var nextLine = 0
   /// The moment the first sample was heard: the clock the delays are measured on.
   @ObservationIgnored private var heardAt: Date?
+  /// The moment of the last sound received, and how much was received in all.
+  @ObservationIgnored private var lastHeardAt: Date?
+  @ObservationIgnored private var heardSamples = 0
   @ObservationIgnored private let log = Logger(subsystem: "com.vincidev.tympan", category: "live")
 
   init(
@@ -101,6 +117,8 @@ final class LiveTranslation {
     lastDelay = nil
     averageDelay = nil
     heardAt = nil
+    lastHeardAt = nil
+    heardSamples = 0
 
     let (blocks, feed) = AsyncStream.makeStream(of: [Float].self)
     self.feed = feed
@@ -145,6 +163,19 @@ final class LiveTranslation {
         let audio = try await capture.start(
           application.processID.map { .application(processID: $0) } ?? .system)
         poll = Task { [weak self] in
+          // An application that is silent may send nothing at all: the silence is then made
+          // up, or the last words would wait for the next ones to be shown.
+          let quiet = Task { [weak self] in
+            while !Task.isCancelled {
+              try? await Task.sleep(for: .milliseconds(100))
+              guard let self, let last = self.lastHeardAt else { continue }
+              let missing = Date.now.timeIntervalSince(last)
+              if missing > 0.25 {
+                self.hear([Float](repeating: 0, count: Int(missing * engineSampleRate)))
+              }
+            }
+          }
+          defer { quiet.cancel() }
           do {
             for try await block in audio { self?.hear(block) }
           } catch {
@@ -189,6 +220,8 @@ final class LiveTranslation {
 
   private func hear(_ samples: [Float]) {
     if heardAt == nil { heardAt = .now }
+    lastHeardAt = .now
+    heardSamples += samples.count
     var energy: Float = 0
     for sample in samples { energy += sample * sample }
     level = MicrophoneCapture.level(
@@ -196,26 +229,32 @@ final class LiveTranslation {
     feed?.yield(samples)
   }
 
-  /// Transcribes the sound as the speaker pauses, and hands the sentences to the translation.
+  /// Transcribes the sound as the speaker pauses, and hands what was said to the translation.
   private func follow(_ blocks: AsyncStream<[Float]>, generation: Int) async {
-    let (sentences, said) = AsyncStream.makeStream(of: (text: String, end: Double).self)
-    let translating = Task { await self.translate(sentences, generation: generation) }
+    let (said, saying) = AsyncStream.makeStream(of: Said.self)
+    let translating = Task { await self.translate(said, generation: generation) }
     do {
       try await models.withEngine { engine in
         // Ahead of files and recordings: someone is waiting for these words.
         let queued = QueuedEngine(engine, queue: self.queue, priority: .dictation)
         var chunker = LiveChunker(
-          configuration: .init(maxChunkSeconds: min(8, engine.info.maxChunkSeconds)))
+          configuration: .init(maxChunkSeconds: min(4, engine.info.maxChunkSeconds)))
         var joiner = LiveSentences()
         let glossary = Glossary(self.settings.glossary)
         for await block in blocks {
           for piece in chunker.append(block) {
             try Task.checkCancellation()
-            let transcript = glossary.apply(to: try await queued.transcribe(piece.chunk.samples))
-            let end =
-              Double(piece.chunk.startSample + piece.chunk.samples.count) / engineSampleRate
-            for sentence in joiner.add(transcript.text, endsAtPause: piece.endsAtPause) {
-              said.yield((sentence, end))
+            let from = Double(piece.chunk.startSample) / engineSampleRate
+            let to = from + Double(piece.chunk.samples.count) / engineSampleRate
+            // Without sound, the piece only says that the speaker paused.
+            let text =
+              piece.chunk.samples.isEmpty
+              ? "" : glossary.apply(to: try await queued.transcribe(piece.chunk.samples)).text
+            for sentence in joiner.add(text, endsAtPause: piece.endsAtPause) {
+              saying.yield(Said(text: sentence, isWhole: true, from: from, to: to))
+            }
+            if !joiner.pending.isEmpty {
+              saying.yield(Said(text: joiner.pending, isWhole: false, from: from, to: to))
             }
           }
         }
@@ -224,26 +263,36 @@ final class LiveTranslation {
     } catch {
       if generation == self.generation { fail(String(describing: error)) }
     }
-    said.finish()
+    saying.finish()
     await translating.value
   }
 
-  /// Shows each sentence as it was said, then its translation in its place.
-  private func translate(
-    _ sentences: AsyncStream<(text: String, end: Double)>, generation: Int
-  ) async {
+  /// Shows what was said, then its translation in its place. The beginning of a sentence is
+  /// shown and translated as it is; the whole sentence replaces it when its end comes.
+  private func translate(_ said: AsyncStream<Said>, generation: Int) async {
     await translator.loadLanguages()
     guard let target else { return }
     var sessions: [String: TranslationSession] = [:]
     var refused: [String: String] = [:]
     var speaker = LiveLanguage()
-    for await (text, end) in sentences {
+    /// The line of the sentence still being said.
+    var open: Int?
+    for await piece in said {
       guard generation == self.generation else { return }
-      let id = nextLine
-      nextLine += 1
-      lines.append(Line(id: id, original: text))
-      if lines.count > Self.keptLines { lines.removeFirst(lines.count - Self.keptLines) }
+      let id: Int
+      if let line = open, let index = lines.firstIndex(where: { $0.id == line }) {
+        id = line
+        lines[index].original = piece.text
+        lines[index].isOpen = !piece.isWhole
+      } else {
+        id = nextLine
+        nextLine += 1
+        lines.append(Line(id: id, original: piece.text, isOpen: !piece.isWhole))
+        if lines.count > Self.keptLines { lines.removeFirst(lines.count - Self.keptLines) }
+      }
+      open = piece.isWhole ? nil : id
 
+      let text = piece.text
       let code = speaker.language(of: text)
       var translation: String?
       var note: String?
@@ -277,17 +326,18 @@ final class LiveTranslation {
         note = "macOS does not translate this language."
       }
       guard generation == self.generation else { return }
-      if let index = lines.firstIndex(where: { $0.id == id }) {
+      if let index = lines.firstIndex(where: { $0.id == id }), lines[index].original == text {
         lines[index].translation = translation
         lines[index].note = note
       }
-      if let heardAt {
-        let delay = Date.now.timeIntervalSince(heardAt.addingTimeInterval(end))
-        lastDelay = delay
-        delays.append(delay)
+      if let heardAt, piece.to > piece.from {
+        let now = Date.now.timeIntervalSince(heardAt)
+        lastDelay = max(0, now - piece.to)...max(0, now - piece.from)
+        delays.append(max(0, now - piece.from))
         averageDelay = delays.reduce(0, +) / Double(delays.count)
         log.info(
-          "Live sentence shown \(delay, format: .fixed(precision: 1)) s after it was said")
+          "Live words shown \(now - piece.to, format: .fixed(precision: 1)) to \(now - piece.from, format: .fixed(precision: 1)) s after they were said"
+        )
       }
     }
   }
@@ -435,10 +485,14 @@ private struct LiveTranslationView: View {
           .lineLimit(1)
         Spacer(minLength: 8)
         if let last = live.lastDelay, let average = live.averageDelay {
-          Text("\(last, specifier: "%.1f") s behind · \(average, specifier: "%.1f") s on average")
-            .font(.system(size: 11).monospacedDigit())
-            .foregroundStyle(Theme.textTertiary)
-            .lineLimit(1)
+          Text(
+            verbatim: String(
+              format: "%.1f–%.1f s behind · %.1f s at most on average",
+              last.lowerBound, last.upperBound, average)
+          )
+          .font(.system(size: 11).monospacedDigit())
+          .foregroundStyle(Theme.textTertiary)
+          .lineLimit(1)
         }
         Button("Stop") { Task { await live.stop() } }
       } else {
@@ -535,6 +589,8 @@ private struct LiveLine: View {
         Text(translation)
           .font(.system(size: textSize, weight: .medium))
           .foregroundStyle(isLast ? Theme.text : Theme.textSecondary)
+          // Still being said: the words may change when the sentence ends.
+          .opacity(line.isOpen ? 0.75 : 1)
       } else if let note = line.note {
         // Not translated: what was said is shown rather than nothing.
         Text(line.original)

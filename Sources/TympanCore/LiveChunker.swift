@@ -3,6 +3,8 @@ import Foundation
 
 /// A piece of live audio ready for the engine.
 public struct LiveChunk: Sendable, Equatable {
+  /// Without samples, the chunk only says that the speaker did pause after the one before,
+  /// which was cut in what looked like a breath.
   public var chunk: AudioChunk
   /// True when the chunk ends where the speaker paused; false when it was cut for its length,
   /// in which case the sentence may go on in the next one.
@@ -16,9 +18,12 @@ public struct LiveChunk: Sendable, Equatable {
 public struct LiveChunker: Sendable {
   public struct Configuration: Sendable, Equatable {
     /// A chunk is cut at this length even when the speaker has not paused.
-    public var maxChunkSeconds: Double = 8
-    /// The silence that ends a chunk.
-    public var pauseSeconds: Double = 0.5
+    public var maxChunkSeconds: Double = 4
+    /// The silence that ends a chunk: the speaker stopped, for a moment at least.
+    public var pauseSeconds: Double = 0.35
+    /// From this length on, a breath is enough to cut: speech that runs on is still shown.
+    public var breathAfterSeconds: Double = 1.5
+    public var breathSeconds: Double = 0.15
     /// Less speech than this is noise, not an utterance.
     public var minSpeechSeconds: Double = 0.25
     /// Silence kept around speech.
@@ -42,6 +47,8 @@ public struct LiveChunker: Sendable {
   private var bufferStart = 0
   /// The loudest block heard, fading slowly: a room that gets quieter is followed.
   private var peak: Float = 0
+  /// Silent blocks since a chunk was cut in a breath; nil when none is being watched.
+  private var quietSinceBreath: Int?
 
   private var block: Int { max(1, Int(configuration.blockSeconds * configuration.sampleRate)) }
   private func blocks(in seconds: Double) -> Int {
@@ -88,9 +95,21 @@ public struct LiveChunker: Sendable {
       let last = energies.lastIndex(where: { $0 >= threshold })
     else {
       // Nothing but silence: only the end of it is kept, in case speech starts in it.
-      drop(max(0, count - pad) * block)
+      let dropped = max(0, count - pad)
+      drop(dropped * block)
+      if let quiet = quietSinceBreath {
+        // The breath a chunk was cut in went on: it was a pause, and the sentence is over.
+        guard quiet + count < blocks(in: configuration.pauseSeconds) else {
+          quietSinceBreath = nil
+          return LiveChunk(
+            chunk: AudioChunk(startSample: bufferStart, samples: []), endsAtPause: true)
+        }
+        quietSinceBreath = quiet + dropped
+      }
       return nil
     }
+    // The speaker went on.
+    quietSinceBreath = nil
     // The silence before speech goes.
     let lead = max(0, first - pad)
     if lead > 0 {
@@ -110,6 +129,15 @@ public struct LiveChunker: Sendable {
       return take(end * block, endsAtPause: true)
     }
 
+    // Long enough, and the speaker is taking a breath: cut in it, the sentence goes on.
+    if count >= blocks(in: configuration.breathAfterSeconds),
+      trailing >= blocks(in: configuration.breathSeconds)
+    {
+      let cut = last + 1 + trailing / 2
+      defer { quietSinceBreath = cut - last - 1 }
+      return take(cut * block, endsAtPause: false)
+    }
+
     let limit = blocks(in: configuration.maxChunkSeconds)
     guard count >= limit else { return nil }
     // Too long without a pause: cut in the longest breath of the second half, or at the limit.
@@ -126,7 +154,13 @@ public struct LiveChunker: Sendable {
       if length >= 2, length >= (best?.length ?? 0) { best = (length, (index + end + 1) / 2) }
       index = end + 1
     }
-    return take((best?.middle ?? limit) * block, endsAtPause: false)
+    if let best { return take(best.middle * block, endsAtPause: false) }
+    // No breath at all: the quietest moment of the last second is between two words more
+    // often than the limit itself, which cuts one of them in two.
+    let from = max(limit / 2, limit - blocks(in: 1))
+    let quietest = (from..<limit).min { energies[$0] < energies[$1] } ?? limit
+    let cut = energies[quietest] < threshold * 3 ? quietest * block + block / 2 : limit * block
+    return take(cut, endsAtPause: false)
   }
 
   private mutating func drop(_ samples: Int) {
@@ -146,8 +180,9 @@ public struct LiveChunker: Sendable {
 /// the middle of one, which then waits for its end.
 public struct LiveSentences: Sendable {
   /// A sentence that never ends is given up at this length.
-  static let maxCharacters = 240
-  private var pending = ""
+  static let maxCharacters = 180
+  /// The beginning of the sentence being said: shown while its end is awaited.
+  public private(set) var pending = ""
 
   public init() {}
 
@@ -155,8 +190,15 @@ public struct LiveSentences: Sendable {
   public mutating func add(_ text: String, endsAtPause: Bool) -> [String] {
     var sentences: [String] = []
     var current = pending
-    for word in text.split(whereSeparator: \.isWhitespace) {
-      current += current.isEmpty ? String(word) : " " + word
+    for (index, piece) in text.split(whereSeparator: \.isWhitespace).enumerated() {
+      var word = String(piece)
+      // The engine starts every piece with a capital, also in the middle of a sentence.
+      if index == 0, !current.isEmpty, word != "I", !word.hasPrefix("I'"),
+        let first = word.first, first.isUppercase, !word.dropFirst().contains(where: \.isUppercase)
+      {
+        word = first.lowercased() + word.dropFirst()
+      }
+      current += current.isEmpty ? word : " " + word
       if SubtitleSegmenter.endsSentence(word) || current.count >= Self.maxCharacters {
         sentences.append(current)
         current = ""

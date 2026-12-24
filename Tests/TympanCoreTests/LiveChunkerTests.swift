@@ -22,22 +22,40 @@ import Testing
 
   @Test func anUtteranceIsCutAsSoonAsTheSpeakerPauses() {
     var chunker = LiveChunker()
-    let audio = silence(1) + tone(2) + silence(1) + tone(1.5) + silence(1)
+    let audio = silence(1) + tone(0.8) + silence(1) + tone(0.7) + silence(1)
     let found = chunks(audio, with: &chunker)
     #expect(found.count == 2)
-    #expect(found.allSatisfy { $0.endsAtPause })
+    #expect(found.allSatisfy { $0.endsAtPause && !$0.chunk.samples.isEmpty })
     // The speech and a little silence around it, not the second of silence.
-    #expect(abs(seconds(found[0]) - 2.4) < 0.15)
-    #expect(abs(seconds(found[1]) - 1.9) < 0.15)
+    #expect(abs(seconds(found[0]) - 1.2) < 0.15)
+    #expect(abs(seconds(found[1]) - 1.1) < 0.15)
     #expect(abs(Double(found[0].chunk.startSample) / 16_000 - 0.8) < 0.1)
-    #expect(abs(Double(found[1].chunk.startSample) / 16_000 - 3.8) < 0.1)
+    #expect(abs(Double(found[1].chunk.startSample) / 16_000 - 2.6) < 0.1)
     #expect(chunker.finish().isEmpty)
   }
 
   @Test func theChunkComesHalfASecondAfterTheLastWord() {
     var chunker = LiveChunker()
-    #expect(chunks(silence(0.5) + tone(2) + silence(0.4), with: &chunker).isEmpty)
-    #expect(chunker.append(silence(0.2)).count == 1)
+    #expect(chunks(silence(0.5) + tone(0.8) + silence(0.3), with: &chunker).isEmpty)
+    #expect(chunker.append(silence(0.1)).count == 1)
+  }
+
+  @Test func aBreathThatGoesOnIsAPause() {
+    var chunker = LiveChunker()
+    // Three seconds of speech: cut at the first breath, without waiting to know more.
+    let first = chunks(tone(3) + silence(0.2), with: &chunker)
+    #expect(first.count == 1)
+    #expect(first.first?.endsAtPause == false)
+    // The silence goes on: the sentence was over, and that is said without a sound.
+    let then = chunks(silence(0.4), with: &chunker)
+    #expect(then.count == 1)
+    #expect(then.first?.chunk.samples.isEmpty == true)
+    #expect(then.first?.endsAtPause == true)
+    #expect(chunks(silence(3), with: &chunker).isEmpty)
+
+    // Speech that takes up again after the breath says nothing of the kind.
+    #expect(chunks(tone(3) + silence(0.2), with: &chunker).count == 1)
+    #expect(chunks(tone(1) + silence(1), with: &chunker).allSatisfy { !$0.chunk.samples.isEmpty })
   }
 
   @Test func speechWithoutAPauseIsCutAtTheLimit() {
@@ -47,16 +65,26 @@ import Testing
     #expect(found.allSatisfy { !$0.endsAtPause && abs(seconds($0) - 4) < 0.1 })
     let rest = chunker.finish()
     #expect(rest.count == 1)
-    #expect(rest[0].endsAtPause)
+    #expect(rest.first?.endsAtPause == true)
     // Nothing is lost and nothing is said twice.
     #expect((found + rest).map(\.chunk.samples.count).reduce(0, +) == 9 * 16_000)
   }
 
-  @Test func aBreathIsPreferredToTheLimit() {
-    var chunker = LiveChunker(configuration: .init(maxChunkSeconds: 4))
-    let found = chunks(tone(3) + silence(0.3) + tone(3), with: &chunker)
-    #expect(found.first.map { abs(seconds($0) - 3.15) < 0.15 } == true)
+  @Test func aBreathIsEnoughOnceSpeechRunsOn() {
+    var chunker = LiveChunker()
+    // A breath too early is not a cut; the one after a second and a half is.
+    let audio = tone(0.8) + silence(0.2) + tone(1.5) + silence(0.2) + tone(1)
+    let found = chunks(audio, with: &chunker)
+    #expect(found.count == 1)
+    #expect(found.first.map { abs(seconds($0) - 2.6) < 0.15 } == true)
     #expect(found.first?.endsAtPause == false)
+  }
+
+  @Test func withoutABreathTheLimitIsFourSeconds() {
+    var chunker = LiveChunker()
+    let found = chunks(tone(9), with: &chunker)
+    #expect(found.count == 2)
+    #expect(found.allSatisfy { abs(seconds($0) - 4) < 0.1 })
   }
 
   @Test func silenceAndClicksNeverReachTheEngine() {
@@ -75,7 +103,7 @@ import Testing
   @Test func quietSpeechAfterLoudSpeechIsStillHeard() {
     var chunker = LiveChunker()
     let audio = tone(1, amplitude: 0.5) + silence(1) + tone(1, amplitude: 0.1) + silence(1)
-    #expect(chunks(audio, with: &chunker).count == 2)
+    #expect(chunks(audio, with: &chunker).filter { !$0.chunk.samples.isEmpty }.count == 2)
   }
 
   @Test func sentencesWaitForTheirEnd() {
@@ -91,6 +119,16 @@ import Testing
     #expect(
       sentences.add("the month and the year. Any questions?", endsAtPause: false)
         == ["First we look at the week the month and the year.", "Any questions?"])
+    #expect(sentences.add("One more", endsAtPause: false).isEmpty)
+    #expect(sentences.pending == "One more")
+    // A capital at the start of a piece is the engine's, in the middle of a sentence.
+    #expect(sentences.add("Thing about Paris and I", endsAtPause: false).isEmpty)
+    #expect(sentences.add("I'm glad", endsAtPause: false).isEmpty)
+    #expect(sentences.add("C'est vrai, and", endsAtPause: false).isEmpty)
+    #expect(
+      sentences.add("NASA agrees.", endsAtPause: true)
+        == ["One more thing about Paris and I I'm glad c'est vrai, and NASA agrees."])
+    #expect(sentences.pending.isEmpty)
     #expect(sentences.add("One more", endsAtPause: false).isEmpty)
     #expect(sentences.finish() == ["One more"])
     #expect(sentences.finish().isEmpty)
