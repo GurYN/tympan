@@ -525,6 +525,11 @@ final class LiveTranslationPanel: NSObject, NSWindowDelegate {
   @objc(mouseEntered:) func mouseEntered(with event: NSEvent) { isPointerInside = true }
   @objc(mouseExited:) func mouseExited(with event: NSEvent) { isPointerInside = false }
 
+  /// A see-through window casts no shadow: the system would draw one around every word.
+  func setSeeThrough(_ seeThrough: Bool) {
+    panel?.hasShadow = !seeThrough
+  }
+
   /// The window's own buttons follow the controls.
   func showButtons() {
     let shown = isPointerInside || !model.live.isActive
@@ -552,7 +557,9 @@ final class LiveTranslationPanel: NSObject, NSWindowDelegate {
     panel.hidesOnDeactivate = false
     panel.isReleasedWhenClosed = false
     panel.becomesKeyOnlyIfNeeded = true
-    panel.backgroundColor = NSColor(Theme.background)
+    // The view paints the background, more or less see-through as chosen.
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
     panel.minSize = NSSize(width: 560, height: 140)
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     panel.delegate = self
@@ -583,6 +590,8 @@ private struct LiveTranslationView: View {
   @AppStorage("liveSource") private var sourceName = ""
   @AppStorage("liveShowsOriginal") private var showsOriginal = true
   @AppStorage("liveTextSize") private var textSize = 22.0
+  /// How much of what lies behind the window its background hides, 0 to 1.
+  @AppStorage("liveOpacity") private var opacity = 1.0
 
   private var live: LiveTranslation { model.live }
   private var languages: [Locale.Language] { model.translator.languages }
@@ -608,9 +617,12 @@ private struct LiveTranslationView: View {
     }
     // Up to the top edge: the window's title bar is empty, and its buttons sit in the controls.
     .ignoresSafeArea()
+    // Over a see-through background the words keep an edge of their own.
+    .shadow(color: .black.opacity(opacity < 1 ? 0.8 : 0), radius: 2, y: 1)
     .animation(.easeOut(duration: 0.2), value: showsControls)
     .onChange(of: live.isActive) { model.livePanel.showButtons() }
-    .background(Theme.background)
+    .onChange(of: opacity, initial: true) { model.livePanel.setSeeThrough(opacity < 1) }
+    .background(Theme.background.opacity(opacity).ignoresSafeArea())
     .preferredColorScheme(.dark)
     .task {
       await model.translator.loadLanguages()
@@ -669,6 +681,19 @@ private struct LiveTranslationView: View {
       .menuIndicator(.hidden)
       .fixedSize()
       .help("Window Width")
+      Menu {
+        ForEach([1, 0.85, 0.7, 0.5, 0.3], id: \.self) { level in
+          Toggle(
+            level == 1 ? "Opaque" : "\(Int(level * 100)) %",
+            isOn: Binding(get: { opacity == level }, set: { _ in opacity = level }))
+        }
+      } label: {
+        Image(systemName: "circle.lefthalf.filled")
+      }
+      .menuStyle(.borderlessButton)
+      .menuIndicator(.hidden)
+      .fixedSize()
+      .help("Background Opacity")
     }
   }
 
