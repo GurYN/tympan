@@ -694,16 +694,6 @@ private struct LiveTranslationView: View {
       ) { model.settings.historyKeepsLive.toggle() }
       .disabled(model.settings.historyRetention == .none)
       Menu {
-        Button("Larger Text") { textSize = min(48, textSize + 2) }.disabled(textSize >= 48)
-        Button("Smaller Text") { textSize = max(14, textSize - 2) }.disabled(textSize <= 14)
-      } label: {
-        Image(systemName: "textformat.size")
-      }
-      .menuStyle(.borderlessButton)
-      .menuIndicator(.hidden)
-      .fixedSize()
-      .help("Text Size")
-      Menu {
         ForEach(LiveTranslationPanel.Width.allCases, id: \.self) { width in
           Button(width.title) { model.livePanel.resize(to: width) }
         }
@@ -717,12 +707,17 @@ private struct LiveTranslationView: View {
       Button {
         showsBackground.toggle()
       } label: {
-        Image(systemName: "circle.lefthalf.filled")
+        Image(systemName: "textformat.size")
       }
       .buttonStyle(.borderless)
-      .help("Background")
+      .help("Text and Background")
       .popover(isPresented: $showsBackground, arrowEdge: .bottom) {
         Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 10) {
+          GridRow {
+            Text("Text Size")
+            Slider(value: $textSize, in: 14...48)
+            Text("\(Int(textSize.rounded())) pt").monospacedDigit().frame(width: 44)
+          }
           GridRow {
             Text("Opacity")
             Slider(value: $opacity, in: 0.2...1)
