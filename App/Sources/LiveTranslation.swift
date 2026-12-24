@@ -1,4 +1,5 @@
 import AppKit
+import FoundationModels
 import NaturalLanguage
 import OSLog
 import Observation
@@ -797,6 +798,14 @@ private struct LiveTranslationView: View {
     .preferredColorScheme(.dark)
     // Again once the languages macOS translates are known.
     .task(id: "\(language) \(languages.count)") { await checkLanguages() }
+    // Back from System Settings, where languages or Apple Intelligence may have been added.
+    .onReceive(
+      NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+    ) { _ in
+      guard missing != nil else { return }
+      live.languagesChanged()
+      Task { await checkLanguages() }
+    }
     .translationTask(download) { session in
       // macOS shows what it will download and asks; nothing is translated here.
       nonisolated(unsafe) let session = session
@@ -838,11 +847,16 @@ private struct LiveTranslationView: View {
         "macOS has to download \(Translator.name(missing.source)) and"
           + " \(Translator.name(missing.target)) before it can translate. It does so once, and"
           + " translates on this Mac afterwards."
+          + (AppleIntelligence.canBeTurnedOn ? " Turning on Apple Intelligence works too." : "")
       )
       .font(.system(size: 12))
       .foregroundStyle(Theme.textSecondary)
       .fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 8)
+      if AppleIntelligence.canBeTurnedOn {
+        Button("Apple Intelligence…") { AppleIntelligence.openSettings() }
+          .help("With Apple Intelligence on, macOS translates without these downloads")
+      }
       Button("Download…") {
         download = TranslationSession.Configuration(
           source: missing.source, target: missing.target)
@@ -1059,6 +1073,27 @@ private struct LiveTranslationView: View {
     }
     .padding(24)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+}
+
+/// Apple Intelligence, which lets macOS translate without downloading languages one by one.
+enum AppleIntelligence {
+  /// True on a Mac that can run it and where it is switched off.
+  @MainActor static var canBeTurnedOn: Bool {
+    #if DEBUG
+      if ProcessInfo.processInfo.environment["TYMPAN_MISSING_LANGUAGE"] != nil { return true }
+    #endif
+    guard #available(macOS 26.0, *) else { return false }
+    if case .unavailable(.appleIntelligenceNotEnabled) = SystemLanguageModel.default.availability {
+      return true
+    }
+    return false
+  }
+
+  @MainActor static func openSettings() {
+    if let address = URL(string: "x-apple.systempreferences:com.apple.Siri-Settings.extension") {
+      NSWorkspace.shared.open(address)
+    }
   }
 }
 
