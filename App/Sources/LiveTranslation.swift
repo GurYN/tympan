@@ -105,6 +105,16 @@ final class LiveTranslation {
   /// The moment of the last sound received, and how much was received in all.
   @ObservationIgnored private var lastHeardAt: Date?
   @ObservationIgnored private var heardSamples = 0
+  /// Two languages macOS has to download before it translates one into the other.
+  struct Missing: Equatable {
+    let source: Locale.Language
+    let target: Locale.Language
+  }
+  /// What macOS lacks to translate the language being heard, if anything: said once, with
+  /// a way to get it, rather than under every sentence.
+  private(set) var missing: Missing?
+  /// Raised when languages were downloaded: what was refused for want of them is tried again.
+  @ObservationIgnored private var downloads = 0
   @ObservationIgnored private let log = Logger(subsystem: "com.vincidev.tympan", category: "live")
 
   init(
@@ -139,6 +149,7 @@ final class LiveTranslation {
     lines = []
     delays = (0, 0)
     stopping = false
+    missing = nil
     lastDelay = nil
     averageDelay = nil
     heardAt = nil
@@ -261,6 +272,51 @@ final class LiveTranslation {
     keep()
   }
 
+  /// Whether macOS translates one language into another, and has what it needs to.
+  private func availability(
+    from source: Locale.Language, to target: Locale.Language
+  ) async -> LanguageAvailability.Status {
+    #if DEBUG
+      // TYMPAN_MISSING_LANGUAGE names a language to treat as not downloaded, to see what the
+      // window says then on a Mac that has them all.
+      if let missing = ProcessInfo.processInfo.environment["TYMPAN_MISSING_LANGUAGE"],
+        missing == Translator.code(of: target)
+      {
+        return .supported
+      }
+    #endif
+    return await Translator.availability(from: source, to: target)
+  }
+
+  /// Called once macOS has downloaded languages: what follows is translated.
+  func languagesChanged() {
+    downloads += 1
+    missing = nil
+  }
+
+  /// What macOS has to download before anything can be translated into a language: nothing
+  /// if it already translates into it from some language, since the one that will be spoken
+  /// is not known before it is heard.
+  func missing(before target: Locale.Language) async -> Missing? {
+    let code = Translator.code(of: target)
+    let others = translator.languages.filter { Translator.code(of: $0) != code }
+    var downloadable: [Locale.Language] = []
+    for source in others {
+      switch await availability(from: source, to: target) {
+      case .installed: return nil
+      case .supported: downloadable.append(source)
+      default: break
+      }
+    }
+    // English is the likeliest to be heard, then the language of this Mac.
+    let likely = ["en", Locale.current.language.languageCode?.identifier ?? "en"]
+    let source =
+      likely.lazy.compactMap { wanted in
+        downloadable.first { Translator.code(of: $0) == wanted }
+      }.first ?? downloadable.first
+    return source.map { Missing(source: $0, target: target) }
+  }
+
   /// The app quits while words are being followed: they are kept all the same.
   func keepBeforeQuitting() {
     if isActive { keep() }
@@ -366,6 +422,7 @@ final class LiveTranslation {
     guard let target else { return }
     var sessions: [String: TranslationSession] = [:]
     var refused: [String: String] = [:]
+    var downloads = self.downloads
     var speaker = LiveLanguage()
     /// The line of the sentence still being said.
     var open: Int?
@@ -410,6 +467,10 @@ final class LiveTranslation {
         continue
       }
 
+      if downloads != self.downloads {
+        downloads = self.downloads
+        refused = [:]
+      }
       let code = speaker.language(of: text)
       var translation: String?
       var note: String?
@@ -421,15 +482,16 @@ final class LiveTranslation {
         let from = translator.languages.first(where: { Translator.code(of: $0) == code })
       {
         if sessions[code] == nil {
-          let availability = await Translator.availability(from: from, to: target)
+          let availability = await availability(from: from, to: target)
           if #available(macOS 26.0, *), availability == .installed {
             sessions[code] = TranslationSession(installedSource: from, target: target)
-          } else {
+          } else if availability == .unsupported {
             refused[code] =
-              availability == .unsupported
-              ? "macOS does not translate \(Translator.name(from)) into \(Translator.name(target))."
-              : "macOS has to download a language first: translate a transcript of the history"
-                + " into \(Translator.name(target)) once."
+              "macOS does not translate \(Translator.name(from)) into \(Translator.name(target))."
+          } else {
+            // Said by the window, once: nothing is written under the sentences.
+            refused[code] = ""
+            missing = Missing(source: from, target: target)
           }
         }
         if let session = sessions[code] {
@@ -676,6 +738,12 @@ private struct LiveTranslationView: View {
   /// Whether the bar says how far behind the speaker the words are shown.
   @AppStorage("liveShowsDelay") private var showsDelay = true
   @State private var showsBackground = false
+  /// What macOS lacks to translate into the language chosen, known before starting.
+  @State private var missingBefore: LiveTranslation.Missing?
+  /// Set to have macOS offer the download of two languages.
+  @State private var download: TranslationSession.Configuration?
+  /// What macOS has to download, as found before starting or while listening.
+  private var missing: LiveTranslation.Missing? { live.missing ?? missingBefore }
   /// The width of the window as a share of its screen, while the slider sets it.
   @State private var width = 0.5
   /// The opacity in use.
@@ -687,8 +755,11 @@ private struct LiveTranslationView: View {
     // The controls lie over the words rather than above them: while words come and the
     // pointer is away, the whole window is theirs.
     ZStack(alignment: .top) {
-      transcript
-        .padding(.top, live.isActive ? 0 : 39)
+      VStack(spacing: 0) {
+        transcript
+        if let missing { downloadNotice(missing) }
+      }
+      .padding(.top, live.isActive ? 0 : 39)
       VStack(spacing: 0) {
         controls
           .padding(.leading, 78)
@@ -724,6 +795,16 @@ private struct LiveTranslationView: View {
       .ignoresSafeArea()
     )
     .preferredColorScheme(.dark)
+    // Again once the languages macOS translates are known.
+    .task(id: "\(language) \(languages.count)") { await checkLanguages() }
+    .translationTask(download) { session in
+      // macOS shows what it will download and asks; nothing is translated here.
+      nonisolated(unsafe) let session = session
+      try? await session.prepareTranslation()
+      download = nil
+      live.languagesChanged()
+      await checkLanguages()
+    }
     .task {
       await model.translator.loadLanguages()
       if !languages.contains(where: { $0.minimalIdentifier == language }) {
@@ -739,6 +820,41 @@ private struct LiveTranslationView: View {
 
   private func applyBackground() {
     model.livePanel.setBackground(seeThrough: shade < 1, blur: blur)
+  }
+
+  private func checkLanguages() async {
+    guard let target = languages.first(where: { $0.minimalIdentifier == language }) else {
+      missingBefore = nil
+      return
+    }
+    missingBefore = await live.missing(before: target)
+  }
+
+  /// Says what macOS has to download, and offers it.
+  private func downloadNotice(_ missing: LiveTranslation.Missing) -> some View {
+    HStack(spacing: 10) {
+      Image(systemName: "arrow.down.circle").foregroundStyle(Theme.accent)
+      Text(
+        "macOS has to download \(Translator.name(missing.source)) and"
+          + " \(Translator.name(missing.target)) before it can translate. It does so once, and"
+          + " translates on this Mac afterwards."
+      )
+      .font(.system(size: 12))
+      .foregroundStyle(Theme.textSecondary)
+      .fixedSize(horizontal: false, vertical: true)
+      Spacer(minLength: 8)
+      Button("Download…") {
+        download = TranslationSession.Configuration(
+          source: missing.source, target: missing.target)
+      }
+      .help("macOS shows the languages and asks before it downloads them")
+    }
+    .padding(.horizontal, 14)
+    .padding(.vertical, 10)
+    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
+    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.stroke))
+    .padding(.horizontal, 16)
+    .padding(.bottom, 12)
   }
 
   private func refreshSources() {
@@ -1014,7 +1130,9 @@ private struct LiveLine: View {
         line.original.isEmpty || line.tentative.isEmpty ? line.tentative : " " + line.tentative
       )
       .foregroundStyle(Theme.textTertiary.opacity(0.55))
-      if showsOriginal, line.translation != line.original || !line.tentative.isEmpty {
+      if showsOriginal, line.note == nil,
+        line.translation != line.original || !line.tentative.isEmpty
+      {
         (said + guess).font(.system(size: max(11, textSize * 0.6)))
       }
       if let translation = line.translation {
@@ -1026,7 +1144,7 @@ private struct LiveLine: View {
         Text(line.original)
           .font(.system(size: textSize, weight: .medium))
           .foregroundStyle(Theme.textSecondary)
-        Text(note).font(.system(size: 11)).foregroundStyle(Theme.danger)
+        if !note.isEmpty { Text(note).font(.system(size: 11)).foregroundStyle(Theme.danger) }
       } else if !showsOriginal {
         Text("…").font(.system(size: textSize)).foregroundStyle(Theme.textTertiary)
       }
