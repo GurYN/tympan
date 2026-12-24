@@ -45,11 +45,17 @@ final class LiveTranslation {
     var note: String?
     /// True while the sentence is still being said: its end will follow.
     var isOpen = false
+    /// The words after `original` that the engine may still read otherwise.
+    var tentative = ""
+    /// What `translation` is the translation of.
+    var translated: String?
   }
 
   /// What the speaker said, as it comes out of the engine.
   private struct Said {
     var text: String
+    /// The words that follow, still in doubt.
+    var tentative = ""
     /// False for the beginning of a sentence that is still being said.
     var isWhole: Bool
     /// When the first and the last of the newest words were said, in seconds of sound.
@@ -78,7 +84,10 @@ final class LiveTranslation {
   @ObservationIgnored private let microphone = MicrophoneCapture()
   @ObservationIgnored private let capture = ApplicationAudioCapture()
   @ObservationIgnored private var worker: Task<Void, Never>?
-  @ObservationIgnored private var feed: AsyncStream<[Float]>.Continuation?
+  /// The sound received and not yet taken by the transcription.
+  @ObservationIgnored private var waiting: [Float] = []
+  /// How many beginnings of sentences were handed to the translation.
+  @ObservationIgnored private var beginnings = 0
   @ObservationIgnored private var poll: Task<Void, Never>?
   @ObservationIgnored private var generation = 0
   @ObservationIgnored private var delays: [Double] = []
@@ -119,9 +128,8 @@ final class LiveTranslation {
     heardAt = nil
     lastHeardAt = nil
     heardSamples = 0
-
-    let (blocks, feed) = AsyncStream.makeStream(of: [Float].self)
-    self.feed = feed
+    waiting = []
+    beginnings = 0
     do {
       switch source {
       #if DEBUG
@@ -188,7 +196,7 @@ final class LiveTranslation {
     }
     state = .running
     let generation = generation
-    worker = Task { await self.follow(blocks, generation: generation) }
+    worker = Task { await self.follow(generation: generation) }
   }
 
   /// Stops listening. What was shown stays until the next session.
@@ -211,8 +219,6 @@ final class LiveTranslation {
     poll = nil
     microphone.cancel()
     await capture.stop()
-    feed?.finish()
-    feed = nil
     worker?.cancel()
     worker = nil
     level = 0
@@ -226,37 +232,74 @@ final class LiveTranslation {
     for sample in samples { energy += sample * sample }
     level = MicrophoneCapture.level(
       rootMeanSquare: samples.isEmpty ? 0 : (energy / Float(samples.count)).squareRoot())
-    feed?.yield(samples)
+    waiting.append(contentsOf: samples)
   }
 
-  /// Transcribes the sound as the speaker pauses, and hands what was said to the translation.
-  private func follow(_ blocks: AsyncStream<[Float]>, generation: Int) async {
+  /// Reads the sound again and again while it is said, and hands the words to the translation:
+  /// those the engine no longer changes, and after them those still in doubt.
+  private func follow(generation: Int) async {
     let (said, saying) = AsyncStream.makeStream(of: Said.self)
     let translating = Task { await self.translate(said, generation: generation) }
     do {
       try await models.withEngine { engine in
         // Ahead of files and recordings: someone is waiting for these words.
         let queued = QueuedEngine(engine, queue: self.queue, priority: .dictation)
-        var chunker = LiveChunker(
-          configuration: .init(maxChunkSeconds: min(4, engine.info.maxChunkSeconds)))
-        var joiner = LiveSentences()
+        var stream = LiveStream(
+          configuration: .init(maxSeconds: min(8, engine.info.maxChunkSeconds)))
         let glossary = Glossary(self.settings.glossary)
-        for await block in blocks {
-          for piece in chunker.append(block) {
-            try Task.checkCancellation()
-            let from = Double(piece.chunk.startSample) / engineSampleRate
-            let to = from + Double(piece.chunk.samples.count) / engineSampleRate
-            // Without sound, the piece only says that the speaker paused.
-            let text =
-              piece.chunk.samples.isEmpty
-              ? "" : glossary.apply(to: try await queued.transcribe(piece.chunk.samples)).text
-            for sentence in joiner.add(text, endsAtPause: piece.endsAtPause) {
-              saying.yield(Said(text: sentence, isWhole: true, from: from, to: to))
-            }
-            if !joiner.pending.isEmpty {
-              saying.yield(Said(text: joiner.pending, isWhole: false, from: from, to: to))
+        /// The words kept of the sentence being said.
+        var sentence = ""
+        while generation == self.generation {
+          try Task.checkCancellation()
+          if !self.waiting.isEmpty {
+            stream.append(self.waiting)
+            self.waiting.removeAll(keepingCapacity: true)
+          }
+          guard let pass = stream.nextPass() else {
+            try await Task.sleep(for: .milliseconds(40))
+            continue
+          }
+          let started = Date.now
+          let update = stream.apply(try await queued.transcribe(pass.samples).words, to: pass)
+          self.log.debug(
+            "Live pass of \(Double(pass.samples.count) / engineSampleRate, format: .fixed(precision: 1)) s read in \(Date.now.timeIntervalSince(started), format: .fixed(precision: 2)) s"
+          )
+
+          var pieces: [Said] = []
+          for word in update.confirmed {
+            sentence += sentence.isEmpty ? word.text : " " + word.text
+            // A sentence that runs on is shown in pieces, cut where the speaker put a comma.
+            let breathes = word.text.hasSuffix(",") || word.text.hasSuffix(";")
+            if LiveStream.endsSentence(word.text) || sentence.count >= 180
+              || (breathes && sentence.count >= 100)
+            {
+              pieces.append(Said(text: glossary.apply(to: sentence), isWhole: true, from: 0, to: 0))
+              sentence = ""
             }
           }
+          if update.paused, !sentence.isEmpty {
+            pieces.append(Said(text: glossary.apply(to: sentence), isWhole: true, from: 0, to: 0))
+            sentence = ""
+          }
+          var tentative = update.tentative.joined(separator: " ")
+          // The engine closes whatever it reads with a full stop, which is not the speaker's.
+          if tentative.hasSuffix("."), !tentative.hasSuffix("..") { tentative.removeLast() }
+          if !sentence.isEmpty || !tentative.isEmpty || update.paused {
+            // After a pause nothing is left in doubt: the guess shown is taken away.
+            self.beginnings += 1
+            pieces.append(
+              Said(
+                text: glossary.apply(to: sentence), tentative: tentative, isWhole: false,
+                from: 0, to: 0))
+          }
+          // The delay is that of the words just kept, counted once.
+          if let first = update.confirmed.first, let last = update.confirmed.last,
+            let index = pieces.lastIndex(where: { !$0.text.isEmpty })
+          {
+            pieces[index].from = first.start
+            pieces[index].to = last.end
+          }
+          for piece in pieces { saying.yield(piece) }
         }
       }
     } catch is CancellationError {
@@ -267,8 +310,8 @@ final class LiveTranslation {
     await translating.value
   }
 
-  /// Shows what was said, then its translation in its place. The beginning of a sentence is
-  /// shown and translated as it is; the whole sentence replaces it when its end comes.
+  /// Shows what was said, then its translation. The beginning of a sentence is shown and
+  /// translated as far as its words are kept; the whole sentence replaces it when it ends.
   private func translate(_ said: AsyncStream<Said>, generation: Int) async {
     await translator.loadLanguages()
     guard let target else { return }
@@ -277,22 +320,45 @@ final class LiveTranslation {
     var speaker = LiveLanguage()
     /// The line of the sentence still being said.
     var open: Int?
+    /// How many beginnings of sentences were received.
+    var received = 0
     for await piece in said {
       guard generation == self.generation else { return }
+      if !piece.isWhole { received += 1 }
+      if !piece.isWhole, piece.text.isEmpty, piece.tentative.isEmpty {
+        // Nothing is being said any more: a guess that was never kept goes away.
+        if let line = open, let index = lines.firstIndex(where: { $0.id == line }),
+          lines[index].original.isEmpty
+        {
+          lines.remove(at: index)
+        }
+        open = nil
+        continue
+      }
       let id: Int
       if let line = open, let index = lines.firstIndex(where: { $0.id == line }) {
         id = line
         lines[index].original = piece.text
+        lines[index].tentative = piece.tentative
         lines[index].isOpen = !piece.isWhole
       } else {
         id = nextLine
         nextLine += 1
-        lines.append(Line(id: id, original: piece.text, isOpen: !piece.isWhole))
+        lines.append(
+          Line(id: id, original: piece.text, isOpen: !piece.isWhole, tentative: piece.tentative))
         if lines.count > Self.keptLines { lines.removeFirst(lines.count - Self.keptLines) }
       }
       open = piece.isWhole ? nil : id
-
+      // Only the words kept are translated: a translation that follows every guess would
+      // rewrite itself under the reader's eyes. A beginning already outrun is not translated.
       let text = piece.text
+      guard !text.isEmpty, piece.isWhole || received == beginnings else { continue }
+      if let index = lines.firstIndex(where: { $0.id == id }),
+        lines[index].translated == text
+      {
+        continue
+      }
+
       let code = speaker.language(of: text)
       var translation: String?
       var note: String?
@@ -326,9 +392,13 @@ final class LiveTranslation {
         note = "macOS does not translate this language."
       }
       guard generation == self.generation else { return }
-      if let index = lines.firstIndex(where: { $0.id == id }), lines[index].original == text {
-        lines[index].translation = translation
-        lines[index].note = note
+      if let index = lines.firstIndex(where: { $0.id == id }) {
+        // A sentence that went on meanwhile keeps this translation until its own comes.
+        if lines[index].original == text || lines[index].isOpen {
+          lines[index].translation = translation
+          lines[index].translated = text
+          lines[index].note = note
+        }
       }
       if let heardAt, piece.to > piece.from {
         let now = Date.now.timeIntervalSince(heardAt)
@@ -580,17 +650,19 @@ private struct LiveLine: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 3) {
-      if showsOriginal, line.translation != line.original {
-        Text(line.original)
-          .font(.system(size: max(11, textSize * 0.6)))
-          .foregroundStyle(Theme.textTertiary)
+      let said = Text(line.original).foregroundStyle(Theme.textTertiary)
+      // The words still in doubt, fainter: the engine may read them otherwise.
+      let guess = Text(
+        line.original.isEmpty || line.tentative.isEmpty ? line.tentative : " " + line.tentative
+      )
+      .foregroundStyle(Theme.textTertiary.opacity(0.55))
+      if showsOriginal, line.translation != line.original || !line.tentative.isEmpty {
+        (said + guess).font(.system(size: max(11, textSize * 0.6)))
       }
       if let translation = line.translation {
         Text(translation)
           .font(.system(size: textSize, weight: .medium))
           .foregroundStyle(isLast ? Theme.text : Theme.textSecondary)
-          // Still being said: the words may change when the sentence ends.
-          .opacity(line.isOpen ? 0.75 : 1)
       } else if let note = line.note {
         // Not translated: what was said is shown rather than nothing.
         Text(line.original)
