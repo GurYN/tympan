@@ -500,6 +500,25 @@ final class LiveTranslationPanel: NSObject, NSWindowDelegate {
     return panel.frame.width / area.width
   }
 
+  /// The middle of the window when its width started to change.
+  @ObservationIgnored private var centre: CGFloat?
+
+  /// The width slider is taken, or let go. While it is held the window grows from its right
+  /// edge; let go, it slides back around the middle it had.
+  func widthChanges(_ changing: Bool) {
+    guard let panel else { return }
+    guard !changing else {
+      centre = panel.frame.midX
+      return
+    }
+    guard let centre, let area = (panel.screen ?? NSScreen.main)?.visibleFrame else { return }
+    self.centre = nil
+    var frame = panel.frame
+    frame.origin.x = min(
+      max(area.minX, (centre - frame.width / 2).rounded()), area.maxX - frame.width)
+    panel.setFrame(frame, display: true, animate: true)
+  }
+
   /// Gives the window a share of its screen's width, at the height it has. Its right edge
   /// stays where it is, as long as the screen has room: the slider that sets the width hangs
   /// from that side, and must not slip from under the pointer.
@@ -701,7 +720,9 @@ private struct LiveTranslationView: View {
           }
           GridRow {
             Text("Width")
-            Slider(value: $width, in: 0.3...1)
+            Slider(value: $width, in: 0.3...1) { dragging in
+              model.livePanel.widthChanges(dragging)
+            }
             Text("\(Int((width * 100).rounded())) %").monospacedDigit().frame(width: 44)
           }
           GridRow {
