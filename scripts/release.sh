@@ -88,6 +88,8 @@ number="$(TZ=UTC git log -1 --date=format-local:%Y%m%d.%H%M --format=%cd)"
 build=.build/release
 app="$build/Build/Products/Release/Tympan.app"
 
+# A build that fails must not leave the app of an earlier release to be signed in its place.
+rm -rf "$app"
 xcodegen generate >/dev/null
 # The timestamp and the absence of the debugging entitlement are what notarization requires.
 xcodebuild -project Tympan.xcodeproj -scheme Tympan -configuration Release \
@@ -105,6 +107,9 @@ if codesign -d --entitlements - --xml "$app" 2>/dev/null | grep -q get-task-allo
 fi
 
 version="$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$app/Contents/Info.plist")"
+wanted="$(sed -n 's/^MARKETING_VERSION *= *//p' App/Config/Base.xcconfig)"
+[ "$version" = "$wanted" ] \
+  || { echo "The app built is version $version, not $wanted." >&2; exit 1; }
 image="dist/Tympan-$version.dmg"
 staging="$(mktemp -d)"
 trap 'rm -rf "$staging"' EXIT
