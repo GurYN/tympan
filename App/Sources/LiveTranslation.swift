@@ -450,19 +450,21 @@ struct LiveLanguage {
       Translator.code(of: Locale.Language(identifier: language.rawValue))
     }
     let words = text.split(whereSeparator: \.isWhitespace).count
-    let alone = guess(among: [])
-    if let alone, alone.probability >= 0.8, words >= 5 || (words == 1 && text.count >= 12) {
+    guard let alone = guess(among: []) else { return current }
+    if alone.probability >= 0.8, words >= 5 || (words == 1 && text.count >= 12) {
       heard[code(alone.language)] = alone.language
       current = code(alone.language)
-    } else if heard.count > 1, let among = guess(among: Array(heard.values)),
-      among.probability >= 0.9
-    {
-      current = code(among.language)
-    } else if current == nil, let alone {
-      // The first words, too short to be sure: better than nothing.
-      current = code(alone.language)
+      return current
     }
-    return current
+    if heard.count > 1, let among = guess(among: Array(heard.values)), among.probability >= 0.9 {
+      current = code(among.language)
+      return current
+    }
+    // A few words: when they are plainly in a language, they are, whatever was spoken
+    // before. They say nothing of what follows: a guess made on the first words of a talk,
+    // heard wrong, would otherwise stay until a long sentence came.
+    if words >= 2, alone.probability >= 0.9 { return code(alone.language) }
+    return current ?? code(alone.language)
   }
 }
 
@@ -489,6 +491,7 @@ final class LiveTranslationPanel: NSObject, NSWindowDelegate {
     panel.orderFrontRegardless()
     panel.makeKey()
     isPointerInside = panel.frame.contains(NSEvent.mouseLocation)
+    setBackground(seeThrough: background.seeThrough, blur: background.blur)
   }
 
   /// Widths offered for the window, as shares of the screen it is on.
@@ -525,9 +528,21 @@ final class LiveTranslationPanel: NSObject, NSWindowDelegate {
   @objc(mouseEntered:) func mouseEntered(with event: NSEvent) { isPointerInside = true }
   @objc(mouseExited:) func mouseExited(with event: NSEvent) { isPointerInside = false }
 
-  /// A see-through window casts no shadow: the system would draw one around every word.
-  func setSeeThrough(_ seeThrough: Bool) {
-    panel?.hasShadow = !seeThrough
+  @ObservationIgnored private var background = (seeThrough: false, blur: 0.0)
+  /// True when the system blurs what lies behind the window by the amount asked.
+  private(set) var blursByItself = false
+
+  /// A see-through window casts no shadow, as the system would draw one around every word,
+  /// and blurs what lies behind it, more or less.
+  func setBackground(seeThrough: Bool, blur: Double) {
+    // The view may ask before the window is there: it is done again when the window shows.
+    background = (seeThrough, blur)
+    guard let panel else { return }
+    panel.hasShadow = !seeThrough
+    let radius = seeThrough ? Int((blur * 40).rounded()) : 0
+    blursByItself = WindowBlur.set(radius: radius, of: panel)
+    Logger(subsystem: "com.vincidev.tympan", category: "live").debug(
+      "Window blur of \(radius) set by the system: \(self.blursByItself)")
   }
 
   /// The window's own buttons follow the controls.
@@ -595,12 +610,11 @@ private struct LiveTranslationView: View {
 
   private var live: LiveTranslation { model.live }
   private var languages: [Locale.Language] { model.translator.languages }
-  /// Under three quarters, words are lost on a light page behind the window.
-  private static let shades = [1, 0.95, 0.9, 0.85, 0.8, 0.75]
-  /// The opacity in use: one of those offered.
-  private var shade: Double {
-    Self.shades.min { abs($0 - opacity) < abs($1 - opacity) } ?? 1
-  }
+  /// How much what shows through is blurred, 0 to 1.
+  @AppStorage("liveBlur") private var blur = 0.6
+  @State private var showsBackground = false
+  /// The opacity in use.
+  private var shade: Double { min(1, max(0.2, opacity)) }
   /// While words are shown, the controls leave the screen with the pointer.
   private var showsControls: Bool { !live.isActive || model.livePanel.isPointerInside }
 
@@ -627,11 +641,13 @@ private struct LiveTranslationView: View {
     .shadow(color: .black.opacity(shade < 1 ? 0.8 : 0), radius: 2, y: 1)
     .animation(.easeOut(duration: 0.2), value: showsControls)
     .onChange(of: live.isActive) { model.livePanel.showButtons() }
-    .onChange(of: shade, initial: true) { model.livePanel.setSeeThrough(shade < 1) }
+    .onChange(of: shade, initial: true) { applyBackground() }
+    .onChange(of: blur) { applyBackground() }
     // What lies behind is blurred before it shows through, so the words stand out of it.
     .background(
       ZStack {
-        if shade < 1 { BehindWindowBlur() }
+        // Only where the system would not blur the window itself by the amount asked.
+        if shade < 1, blur > 0, !model.livePanel.blursByItself { BehindWindowBlur() }
         Theme.background.opacity(shade)
       }
       .ignoresSafeArea()
@@ -648,6 +664,10 @@ private struct LiveTranslationView: View {
       }
       refreshSources()
     }
+  }
+
+  private func applyBackground() {
+    model.livePanel.setBackground(seeThrough: shade < 1, blur: blur)
   }
 
   private func refreshSources() {
@@ -694,19 +714,32 @@ private struct LiveTranslationView: View {
       .menuIndicator(.hidden)
       .fixedSize()
       .help("Window Width")
-      Menu {
-        ForEach(Self.shades, id: \.self) { level in
-          Toggle(
-            level == 1 ? "Opaque" : "\(Int((level * 100).rounded())) %",
-            isOn: Binding(get: { shade == level }, set: { _ in opacity = level }))
-        }
+      Button {
+        showsBackground.toggle()
       } label: {
         Image(systemName: "circle.lefthalf.filled")
       }
-      .menuStyle(.borderlessButton)
-      .menuIndicator(.hidden)
-      .fixedSize()
-      .help("Background Opacity")
+      .buttonStyle(.borderless)
+      .help("Background")
+      .popover(isPresented: $showsBackground, arrowEdge: .bottom) {
+        Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 10) {
+          GridRow {
+            Text("Opacity")
+            Slider(value: $opacity, in: 0.2...1)
+            Text("\(Int((shade * 100).rounded())) %").monospacedDigit().frame(width: 44)
+          }
+          GridRow {
+            Text("Blur")
+            Slider(value: $blur, in: 0...1)
+            Text("\(Int((blur * 100).rounded())) %").monospacedDigit().frame(width: 44)
+          }
+          .disabled(shade >= 1)
+        }
+        .font(.system(size: 12))
+        .controlSize(.small)
+        .padding(14)
+        .frame(width: 280)
+      }
     }
   }
 
@@ -832,7 +865,27 @@ private struct LiveTranslationView: View {
   }
 }
 
-/// Blurs what lies behind the window.
+/// Blurs what lies behind a window by a chosen radius.
+///
+/// AppKit only offers a blur of one strength. The window server has a call that takes a
+/// radius, which AppKit does not publish: it is looked up when the app runs, and where it is
+/// missing the view below blurs at its only strength.
+private enum WindowBlur {
+  private typealias Connection = @convention(c) () -> Int32
+  private typealias SetRadius = @convention(c) (Int32, Int32, Int32) -> Int32
+
+  @MainActor static func set(radius: Int, of window: NSWindow) -> Bool {
+    let handle = dlopen(nil, RTLD_LAZY)
+    guard let connection = dlsym(handle, "CGSMainConnectionID"),
+      let setRadius = dlsym(handle, "CGSSetWindowBackgroundBlurRadius")
+    else { return false }
+    let id = unsafeBitCast(connection, to: Connection.self)()
+    return unsafeBitCast(setRadius, to: SetRadius.self)(
+      id, Int32(window.windowNumber), Int32(radius)) == 0
+  }
+}
+
+/// Blurs what lies behind the window, at the one strength AppKit has.
 private struct BehindWindowBlur: NSViewRepresentable {
   func makeNSView(context: Context) -> NSVisualEffectView {
     let view = NSVisualEffectView()
