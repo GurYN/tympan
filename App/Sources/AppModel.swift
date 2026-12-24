@@ -48,6 +48,9 @@ final class AppModel {
   let files: FileTranscriptionCenter
   let capture: CaptureSession
   let updates: UpdateChecker
+  /// Translates what is being said, in a floating window.
+  let live: LiveTranslation
+  @ObservationIgnored private(set) lazy var livePanel = LiveTranslationPanel(model: self)
   /// Opens one of the app's windows; set by the menu bar label, the only view alive from launch.
   @ObservationIgnored var openWindow: (String) -> Void = { _ in }
 
@@ -80,6 +83,8 @@ final class AppModel {
     capture = CaptureSession(
       models: models, history: history, queue: queue, speakers: speakers, settings: settings)
     updates = UpdateChecker(settings: settings)
+    live = LiveTranslation(
+      models: models, queue: queue, settings: settings, translator: translator)
     registerShortcuts()
     updates.start()
     capture.onFinished = { [weak self] name, duration, transcript, entry in

@@ -99,6 +99,22 @@ public final class MicrophoneCapture: @unchecked Sendable {
     return samples
   }
 
+  /// Takes what was recorded since the last call, resampled to 16 kHz mono, while the
+  /// recording goes on: for a listener that follows the speech as it is said.
+  public func drain() throws -> [Float] {
+    let recorded: [Run] = lock.withLock {
+      let taken = runs
+      // Only the format in use is kept, empty.
+      runs = runs.suffix(1).map { Run(sampleRate: $0.sampleRate, samples: []) }
+      return taken
+    }
+    var samples: [Float] = []
+    for run in recorded {
+      samples += try Resampler.resample(run.samples, from: run.sampleRate)
+    }
+    return samples
+  }
+
   /// Stops recording and throws the audio away.
   public func cancel() {
     _ = halt()

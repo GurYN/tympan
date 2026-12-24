@@ -1,0 +1,550 @@
+import AppKit
+import NaturalLanguage
+import OSLog
+import Observation
+import SwiftUI
+import Translation
+import TympanAudio
+import TympanCore
+import TympanEngine
+
+/// Translates what is being said, from the microphone or from an application, a few seconds
+/// behind the speaker. Nothing is kept: the sound is thrown away once transcribed, and the
+/// text goes when the session ends.
+///
+/// The sound is cut where the speaker pauses, each piece is transcribed, and the sentences it
+/// makes are translated by macOS, on this Mac.
+@MainActor
+@Observable
+final class LiveTranslation {
+  enum Source: Hashable {
+    case microphone
+    case application(CaptureSession.Target)
+
+    var name: String {
+      switch self {
+      case .microphone: "Microphone"
+      case .application(let target): target.name
+      }
+    }
+  }
+
+  enum State: Equatable {
+    case idle
+    case starting
+    case running
+    case failed(String)
+  }
+
+  struct Line: Identifiable, Equatable {
+    let id: Int
+    var original: String
+    /// Nil until macOS has translated the sentence.
+    var translation: String?
+    /// Why the sentence stays as it was said, when it does.
+    var note: String?
+  }
+
+  private(set) var state: State = .idle
+  private(set) var source: Source?
+  private(set) var target: Locale.Language?
+  /// The last sentences, oldest first.
+  private(set) var lines: [Line] = []
+  /// How far behind the speaker the last sentence was shown, in seconds, and on average.
+  private(set) var lastDelay: Double?
+  private(set) var averageDelay: Double?
+  /// Loudness of the sound heard, 0 to 1.
+  private(set) var level: Float = 0
+
+  static let keptLines = 40
+
+  @ObservationIgnored private let models: ModelManager
+  @ObservationIgnored private let queue: TranscriptionQueue
+  @ObservationIgnored private let settings: AppSettings
+  @ObservationIgnored private let translator: Translator
+  @ObservationIgnored private let microphone = MicrophoneCapture()
+  @ObservationIgnored private let capture = ApplicationAudioCapture()
+  @ObservationIgnored private var worker: Task<Void, Never>?
+  @ObservationIgnored private var feed: AsyncStream<[Float]>.Continuation?
+  @ObservationIgnored private var poll: Task<Void, Never>?
+  @ObservationIgnored private var generation = 0
+  @ObservationIgnored private var delays: [Double] = []
+  @ObservationIgnored private var nextLine = 0
+  /// The moment the first sample was heard: the clock the delays are measured on.
+  @ObservationIgnored private var heardAt: Date?
+  @ObservationIgnored private let log = Logger(subsystem: "com.vincidev.tympan", category: "live")
+
+  init(
+    models: ModelManager, queue: TranscriptionQueue, settings: AppSettings, translator: Translator
+  ) {
+    self.models = models
+    self.queue = queue
+    self.settings = settings
+    self.translator = translator
+  }
+
+  var isActive: Bool { state == .starting || state == .running }
+
+  /// Starts listening to a source and translating into a language.
+  func start(_ source: Source, into target: Locale.Language) async {
+    guard !isActive else { return }
+    guard models.canTranscribe else {
+      state = .failed("The model is not ready yet.")
+      return
+    }
+    generation += 1
+    self.source = source
+    self.target = target
+    state = .starting
+    lines = []
+    delays = []
+    lastDelay = nil
+    averageDelay = nil
+    heardAt = nil
+
+    let (blocks, feed) = AsyncStream.makeStream(of: [Float].self)
+    self.feed = feed
+    do {
+      switch source {
+      #if DEBUG
+        // To try the whole chain without a sound in the room: a file read at the speed it
+        // would be said, in place of the microphone.
+        case .microphone where ProcessInfo.processInfo.environment["TYMPAN_LIVE_FILE"] != nil:
+          let path = ProcessInfo.processInfo.environment["TYMPAN_LIVE_FILE"] ?? ""
+          let samples = try await AudioFileReader.open(URL(fileURLWithPath: path)).readAll()
+          poll = Task { [weak self] in
+            let started = ContinuousClock.now
+            for start in stride(from: 0, to: samples.count, by: 1600) {
+              let due = started + .milliseconds(100 * (start / 1600 + 1))
+              try? await Task.sleep(until: due)
+              guard let self, !Task.isCancelled else { return }
+              self.hear(Array(samples[start..<min(start + 1600, samples.count)]))
+            }
+          }
+      #endif
+      case .microphone:
+        guard await MicrophoneCapture.requestAccess() else {
+          return fail("Tympan is not allowed to use the microphone.")
+        }
+        try microphone.start(
+          deviceUID: settings.microphoneUID.isEmpty ? nil : settings.microphoneUID)
+        poll = Task { [weak self] in
+          while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(100))
+            guard let self, self.microphone.isRunning else { return }
+            if let samples = try? self.microphone.drain(), !samples.isEmpty {
+              self.hear(samples)
+            }
+          }
+        }
+      case .application(let application):
+        guard ApplicationAudioCapture.hasPermission || ApplicationAudioCapture.requestPermission()
+        else {
+          return fail("Tympan is not allowed to record the screen and the system's sound.")
+        }
+        let audio = try await capture.start(
+          application.processID.map { .application(processID: $0) } ?? .system)
+        poll = Task { [weak self] in
+          do {
+            for try await block in audio { self?.hear(block) }
+          } catch {
+            self?.fail(String(describing: error))
+          }
+        }
+      }
+    } catch {
+      return fail(String(describing: error))
+    }
+    state = .running
+    let generation = generation
+    worker = Task { await self.follow(blocks, generation: generation) }
+  }
+
+  /// Stops listening. What was shown stays until the next session.
+  func stop() async {
+    guard isActive else { return }
+    await end()
+    state = .idle
+  }
+
+  private func fail(_ reason: String) {
+    Task {
+      await end()
+      state = .failed(reason)
+    }
+  }
+
+  private func end() async {
+    generation += 1
+    poll?.cancel()
+    poll = nil
+    microphone.cancel()
+    await capture.stop()
+    feed?.finish()
+    feed = nil
+    worker?.cancel()
+    worker = nil
+    level = 0
+  }
+
+  private func hear(_ samples: [Float]) {
+    if heardAt == nil { heardAt = .now }
+    var energy: Float = 0
+    for sample in samples { energy += sample * sample }
+    level = MicrophoneCapture.level(
+      rootMeanSquare: samples.isEmpty ? 0 : (energy / Float(samples.count)).squareRoot())
+    feed?.yield(samples)
+  }
+
+  /// Transcribes the sound as the speaker pauses, and hands the sentences to the translation.
+  private func follow(_ blocks: AsyncStream<[Float]>, generation: Int) async {
+    let (sentences, said) = AsyncStream.makeStream(of: (text: String, end: Double).self)
+    let translating = Task { await self.translate(sentences, generation: generation) }
+    do {
+      try await models.withEngine { engine in
+        // Ahead of files and recordings: someone is waiting for these words.
+        let queued = QueuedEngine(engine, queue: self.queue, priority: .dictation)
+        var chunker = LiveChunker(
+          configuration: .init(maxChunkSeconds: min(8, engine.info.maxChunkSeconds)))
+        var joiner = LiveSentences()
+        let glossary = Glossary(self.settings.glossary)
+        for await block in blocks {
+          for piece in chunker.append(block) {
+            try Task.checkCancellation()
+            let transcript = glossary.apply(to: try await queued.transcribe(piece.chunk.samples))
+            let end =
+              Double(piece.chunk.startSample + piece.chunk.samples.count) / engineSampleRate
+            for sentence in joiner.add(transcript.text, endsAtPause: piece.endsAtPause) {
+              said.yield((sentence, end))
+            }
+          }
+        }
+      }
+    } catch is CancellationError {
+    } catch {
+      if generation == self.generation { fail(String(describing: error)) }
+    }
+    said.finish()
+    await translating.value
+  }
+
+  /// Shows each sentence as it was said, then its translation in its place.
+  private func translate(
+    _ sentences: AsyncStream<(text: String, end: Double)>, generation: Int
+  ) async {
+    await translator.loadLanguages()
+    guard let target else { return }
+    var sessions: [String: TranslationSession] = [:]
+    var refused: [String: String] = [:]
+    var speaker = LiveLanguage()
+    for await (text, end) in sentences {
+      guard generation == self.generation else { return }
+      let id = nextLine
+      nextLine += 1
+      lines.append(Line(id: id, original: text))
+      if lines.count > Self.keptLines { lines.removeFirst(lines.count - Self.keptLines) }
+
+      let code = speaker.language(of: text)
+      var translation: String?
+      var note: String?
+      if let code, code == Translator.code(of: target) {
+        translation = text
+      } else if let code, let reason = refused[code] {
+        note = reason
+      } else if let code,
+        let from = translator.languages.first(where: { Translator.code(of: $0) == code })
+      {
+        if sessions[code] == nil {
+          let availability = await Translator.availability(from: from, to: target)
+          if #available(macOS 26.0, *), availability == .installed {
+            sessions[code] = TranslationSession(installedSource: from, target: target)
+          } else {
+            refused[code] =
+              availability == .unsupported
+              ? "macOS does not translate \(Translator.name(from)) into \(Translator.name(target))."
+              : "macOS has to download a language first: translate a transcript of the history"
+                + " into \(Translator.name(target)) once."
+          }
+        }
+        if let session = sessions[code] {
+          nonisolated(unsafe) let session = session
+          translation = try? await session.translate(text).targetText
+          if translation == nil { note = "Not translated." }
+        } else {
+          note = refused[code]
+        }
+      } else {
+        note = "macOS does not translate this language."
+      }
+      guard generation == self.generation else { return }
+      if let index = lines.firstIndex(where: { $0.id == id }) {
+        lines[index].translation = translation
+        lines[index].note = note
+      }
+      if let heardAt {
+        let delay = Date.now.timeIntervalSince(heardAt.addingTimeInterval(end))
+        lastDelay = delay
+        delays.append(delay)
+        averageDelay = delays.reduce(0, +) / Double(delays.count)
+        log.info(
+          "Live sentence shown \(delay, format: .fixed(precision: 1)) s after it was said")
+      }
+    }
+  }
+}
+
+/// Follows the language being spoken, one sentence after the other.
+///
+/// A long sentence says its language by itself, so a speaker who changes language is
+/// followed at once. A short one says little: it is told among the languages already heard,
+/// and otherwise taken to be in the language of the sentence before it.
+struct LiveLanguage {
+  private let recognizer = NLLanguageRecognizer()
+  private var heard: [String: NLLanguage] = [:]
+  private var current: String?
+
+  mutating func language(of text: String) -> String? {
+    func guess(among constraints: [NLLanguage]) -> (language: NLLanguage, probability: Double)? {
+      recognizer.reset()
+      recognizer.languageConstraints = constraints
+      recognizer.processString(text)
+      guard let language = recognizer.dominantLanguage else { return nil }
+      return (language, recognizer.languageHypotheses(withMaximum: 1)[language] ?? 0)
+    }
+    let code = { (language: NLLanguage) in
+      Translator.code(of: Locale.Language(identifier: language.rawValue))
+    }
+    let words = text.split(whereSeparator: \.isWhitespace).count
+    let alone = guess(among: [])
+    if let alone, alone.probability >= 0.8, words >= 5 || (words == 1 && text.count >= 12) {
+      heard[code(alone.language)] = alone.language
+      current = code(alone.language)
+    } else if heard.count > 1, let among = guess(among: Array(heard.values)),
+      among.probability >= 0.9
+    {
+      current = code(among.language)
+    } else if current == nil, let alone {
+      // The first words, too short to be sure: better than nothing.
+      current = code(alone.language)
+    }
+    return current
+  }
+}
+
+/// The floating window of a live translation: it stays above the other windows, on every
+/// desktop, and can be shared in a call like any window.
+@MainActor
+final class LiveTranslationPanel: NSObject, NSWindowDelegate {
+  private let model: AppModel
+  private var panel: NSPanel?
+
+  init(model: AppModel) {
+    self.model = model
+  }
+
+  func show() {
+    let panel = panel ?? makePanel()
+    self.panel = panel
+    panel.orderFrontRegardless()
+    panel.makeKey()
+  }
+
+  func windowWillClose(_ notification: Notification) {
+    Task { await model.live.stop() }
+  }
+
+  private func makePanel() -> NSPanel {
+    let size = NSSize(width: 720, height: 300)
+    let panel = NSPanel(
+      contentRect: NSRect(origin: .zero, size: size),
+      styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
+      backing: .buffered, defer: false)
+    panel.title = "Live Translation"
+    panel.titleVisibility = .hidden
+    panel.titlebarAppearsTransparent = true
+    panel.isMovableByWindowBackground = true
+    panel.level = .floating
+    panel.isFloatingPanel = true
+    panel.hidesOnDeactivate = false
+    panel.isReleasedWhenClosed = false
+    panel.becomesKeyOnlyIfNeeded = true
+    panel.backgroundColor = NSColor(Theme.background)
+    panel.minSize = NSSize(width: 460, height: 180)
+    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    panel.delegate = self
+    panel.contentView = NSHostingView(rootView: LiveTranslationView(model: model))
+    let pointer = NSEvent.mouseLocation
+    let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
+    if let area = screen?.visibleFrame {
+      panel.setFrameOrigin(NSPoint(x: area.midX - size.width / 2, y: area.minY + 90))
+    }
+    return panel
+  }
+}
+
+private struct LiveTranslationView: View {
+  let model: AppModel
+  @State private var source = LiveTranslation.Source.microphone
+  @State private var sources: [LiveTranslation.Source] = [.microphone]
+  @State private var language = ""
+  @AppStorage("liveShowsOriginal") private var showsOriginal = true
+  @AppStorage("liveTextSize") private var textSize = 22.0
+
+  private var live: LiveTranslation { model.live }
+  private var languages: [Locale.Language] { model.translator.languages }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      controls
+        .padding(.leading, 78)
+        .padding(.trailing, 14)
+        .frame(height: 38)
+      Rectangle().fill(Theme.stroke).frame(height: 1)
+      transcript
+    }
+    .background(Theme.background)
+    .preferredColorScheme(.dark)
+    .task {
+      await model.translator.loadLanguages()
+      if language.isEmpty {
+        // The language of the Mac is the one most likely wanted.
+        let preferred = Locale.current.language.languageCode?.identifier
+        language =
+          (languages.first { $0.languageCode?.identifier == preferred } ?? languages.first)?
+          .minimalIdentifier ?? ""
+      }
+      refreshSources()
+    }
+  }
+
+  private func refreshSources() {
+    sources =
+      [.microphone] + CaptureSession.availableTargets().map(LiveTranslation.Source.application)
+    if !sources.contains(source) { source = .microphone }
+  }
+
+  @ViewBuilder private var controls: some View {
+    HStack(spacing: 10) {
+      if live.isActive {
+        Image(systemName: "waveform")
+          .foregroundStyle(Theme.accent)
+          .opacity(0.35 + 0.65 * Double(live.level))
+        Text("\(live.source?.name ?? "") → \(live.target.map(Translator.name) ?? "")")
+          .font(.system(size: 12, weight: .medium))
+          .foregroundStyle(Theme.textSecondary)
+          .lineLimit(1)
+        Spacer(minLength: 8)
+        if let last = live.lastDelay, let average = live.averageDelay {
+          Text("\(last, specifier: "%.1f") s behind · \(average, specifier: "%.1f") s on average")
+            .font(.system(size: 11).monospacedDigit())
+            .foregroundStyle(Theme.textTertiary)
+            .lineLimit(1)
+        }
+        Button("Stop") { Task { await live.stop() } }
+      } else {
+        Picker("Source", selection: $source) {
+          ForEach(sources, id: \.self) { Text($0.name).tag($0) }
+        }
+        .labelsHidden()
+        .frame(maxWidth: 190)
+        Image(systemName: "arrow.right").foregroundStyle(Theme.textTertiary)
+        Picker("Language", selection: $language) {
+          ForEach(languages, id: \.minimalIdentifier) {
+            Text(Translator.name($0)).tag($0.minimalIdentifier)
+          }
+        }
+        .labelsHidden()
+        .frame(maxWidth: 160)
+        Spacer(minLength: 8)
+        Toggle("Original", isOn: $showsOriginal).toggleStyle(.checkbox)
+        Stepper("Text size", value: $textSize, in: 14...48, step: 2).labelsHidden()
+        Button("Start") {
+          guard let target = languages.first(where: { $0.minimalIdentifier == language })
+          else { return }
+          Task { await live.start(source, into: target) }
+        }
+        .keyboardShortcut(.defaultAction)
+        .disabled(language.isEmpty || live.state == .starting)
+      }
+    }
+    .controlSize(.small)
+    .onHover { inside in if inside, !live.isActive { refreshSources() } }
+  }
+
+  @ViewBuilder private var transcript: some View {
+    if case .failed(let reason) = live.state {
+      message(reason, symbol: "exclamationmark.triangle", tint: Theme.danger)
+    } else if live.lines.isEmpty {
+      message(
+        live.isActive
+          ? "Listening… The translation appears a few seconds after each sentence."
+          : "Choose what to listen to and a language, then Start.",
+        symbol: "translate", tint: Theme.textTertiary)
+    } else {
+      ScrollViewReader { proxy in
+        ScrollView {
+          VStack(alignment: .leading, spacing: textSize * 0.55) {
+            ForEach(live.lines) { line in
+              LiveLine(
+                line: line, showsOriginal: showsOriginal, textSize: textSize,
+                isLast: line.id == live.lines.last?.id
+              )
+              .id(line.id)
+            }
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, 22)
+          .padding(.top, 16)
+          // The last line is read whole: the view is brought to what follows it.
+          Color.clear.frame(height: 16).id("end")
+        }
+        .onChange(of: live.lines) {
+          withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) }
+        }
+      }
+    }
+  }
+
+  private func message(_ text: String, symbol: String, tint: Color) -> some View {
+    VStack(spacing: 10) {
+      Image(systemName: symbol).font(.system(size: 22)).foregroundStyle(tint)
+      Text(text)
+        .font(.system(size: 13))
+        .foregroundStyle(Theme.textSecondary)
+        .multilineTextAlignment(.center)
+    }
+    .padding(24)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+}
+
+private struct LiveLine: View {
+  let line: LiveTranslation.Line
+  let showsOriginal: Bool
+  let textSize: Double
+  let isLast: Bool
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 3) {
+      if showsOriginal, line.translation != line.original {
+        Text(line.original)
+          .font(.system(size: max(11, textSize * 0.6)))
+          .foregroundStyle(Theme.textTertiary)
+      }
+      if let translation = line.translation {
+        Text(translation)
+          .font(.system(size: textSize, weight: .medium))
+          .foregroundStyle(isLast ? Theme.text : Theme.textSecondary)
+      } else if let note = line.note {
+        // Not translated: what was said is shown rather than nothing.
+        Text(line.original)
+          .font(.system(size: textSize, weight: .medium))
+          .foregroundStyle(Theme.textSecondary)
+        Text(note).font(.system(size: 11)).foregroundStyle(Theme.danger)
+      } else if !showsOriginal {
+        Text("…").font(.system(size: textSize)).foregroundStyle(Theme.textTertiary)
+      }
+    }
+    .textSelection(.enabled)
+  }
+}

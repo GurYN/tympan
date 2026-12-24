@@ -164,6 +164,7 @@ struct MenuContent: View {
         WindowPresenter.bringForward()
       }
     }
+    Button("Live Translation…") { model.livePanel.show() }
     Button("History") {
       openWindow(id: WindowID.library)
       WindowPresenter.bringForward()

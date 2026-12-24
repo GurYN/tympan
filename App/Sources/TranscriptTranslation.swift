@@ -368,7 +368,7 @@ final class Translator {
     await LanguageAvailability().supportedLanguages
   }
 
-  private nonisolated static func availability(
+  nonisolated static func availability(
     from source: Locale.Language, to target: Locale.Language
   ) async -> LanguageAvailability.Status {
     await LanguageAvailability().status(from: source, to: target)
