@@ -501,13 +501,15 @@ final class LiveTranslationPanel: NSObject, NSWindowDelegate {
   }
 
   static let firstSize = NSSize(width: 720, height: 300)
+  /// The width the window has at first: half of its screen.
+  static let firstShare = 0.5
 
   /// Gives the window the width it had at first, around its middle.
   func resetWidth() {
     guard let panel, let area = (panel.screen ?? NSScreen.main)?.visibleFrame else { return }
     var frame = panel.frame
     let centre = frame.midX
-    frame.size.width = min(area.width, Self.firstSize.width)
+    frame.size.width = max(panel.minSize.width, (area.width * Self.firstShare).rounded())
     frame.origin.x = min(
       max(area.minX, (centre - frame.width / 2).rounded()), area.maxX - frame.width)
     panel.setFrame(frame, display: true, animate: true)
@@ -609,7 +611,10 @@ final class LiveTranslationPanel: NSObject, NSWindowDelegate {
       let pointer = NSEvent.mouseLocation
       let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
       if let area = screen?.visibleFrame {
-        panel.setFrameOrigin(NSPoint(x: area.midX - size.width / 2, y: area.minY + 90))
+        let width = max(panel.minSize.width, (area.width * Self.firstShare).rounded())
+        panel.setFrame(
+          NSRect(x: area.midX - width / 2, y: area.minY + 90, width: width, height: size.height),
+          display: false)
       }
     }
     panel.setFrameAutosaveName("LiveTranslation")
@@ -624,14 +629,14 @@ private struct LiveTranslationView: View {
   @AppStorage("liveLanguage") private var language = ""
   @AppStorage("liveSource") private var sourceName = ""
   @AppStorage("liveShowsOriginal") private var showsOriginal = true
-  @AppStorage("liveTextSize") private var textSize = 22.0
+  @AppStorage("liveTextSize") private var textSize = LiveLook.textSize
   /// How much of what lies behind the window its background hides, 0 to 1.
-  @AppStorage("liveOpacity") private var opacity = 1.0
+  @AppStorage("liveOpacity") private var opacity = LiveLook.opacity
 
   private var live: LiveTranslation { model.live }
   private var languages: [Locale.Language] { model.translator.languages }
   /// How much what shows through is blurred, 0 to 1.
-  @AppStorage("liveBlur") private var blur = 0.6
+  @AppStorage("liveBlur") private var blur = LiveLook.blur
   @State private var showsBackground = false
   /// The width of the window as a share of its screen, while the slider sets it.
   @State private var width = 0.5
@@ -759,9 +764,9 @@ private struct LiveTranslationView: View {
           }
           GridRow {
             Button("Reset") {
-              textSize = 22
-              opacity = 1
-              blur = 0.6
+              textSize = LiveLook.textSize
+              opacity = LiveLook.opacity
+              blur = LiveLook.blur
               model.livePanel.resetWidth()
               width = model.livePanel.widthShare
             }
@@ -898,6 +903,13 @@ private struct LiveTranslationView: View {
     .padding(24)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
+}
+
+/// The look the live window has at first, and gets back with Reset.
+private enum LiveLook {
+  static let textSize = 22.0
+  static let opacity = 0.8
+  static let blur = 0.6
 }
 
 /// Blurs what lies behind a window by a chosen radius.
