@@ -491,8 +491,9 @@ final class LiveTranslationPanel: NSObject, NSWindowDelegate {
     isPointerInside = panel.frame.contains(NSEvent.mouseLocation)
   }
 
-  @objc func mouseEntered(with event: NSEvent) { isPointerInside = true }
-  @objc func mouseExited(with event: NSEvent) { isPointerInside = false }
+  // The names AppKit calls on the owner of a tracking area.
+  @objc(mouseEntered:) func mouseEntered(with event: NSEvent) { isPointerInside = true }
+  @objc(mouseExited:) func mouseExited(with event: NSEvent) { isPointerInside = false }
 
   /// The window's own buttons follow the controls.
   func showButtons() {
@@ -559,14 +560,21 @@ private struct LiveTranslationView: View {
   private var showsControls: Bool { !live.isActive || model.livePanel.isPointerInside }
 
   var body: some View {
-    VStack(spacing: 0) {
-      controls
-        .padding(.leading, 78)
-        .padding(.trailing, 14)
-        .frame(height: 38)
-        .opacity(showsControls ? 1 : 0)
-      Rectangle().fill(Theme.stroke).frame(height: 1).opacity(showsControls ? 1 : 0)
+    // The controls lie over the words rather than above them: while words come and the
+    // pointer is away, the whole window is theirs.
+    ZStack(alignment: .top) {
       transcript
+        .padding(.top, live.isActive ? 0 : 39)
+      VStack(spacing: 0) {
+        controls
+          .padding(.leading, 78)
+          .padding(.trailing, 14)
+          .frame(height: 38)
+        Rectangle().fill(Theme.stroke).frame(height: 1)
+      }
+      .background(Theme.background)
+      .opacity(showsControls ? 1 : 0)
+      .allowsHitTesting(showsControls)
     }
     .animation(.easeOut(duration: 0.2), value: showsControls)
     .onChange(of: live.isActive) { model.livePanel.showButtons() }
@@ -701,6 +709,7 @@ private struct LiveTranslationView: View {
           // The last line is read whole: the view is brought to what follows it.
           Color.clear.frame(height: 16).id("end")
         }
+        .scrollIndicators(.hidden)
         // The lines leave by the top without being cut through.
         .mask(
           LinearGradient(
