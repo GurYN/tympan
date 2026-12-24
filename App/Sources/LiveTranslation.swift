@@ -801,7 +801,7 @@ private struct LiveTranslationView: View {
             .disabled(shade >= 1)
           }
           GridRow {
-            Toggle("Show the delay behind the speaker", isOn: $showsDelay)
+            Toggle("Show translation delay", isOn: $showsDelay)
               .toggleStyle(.checkbox)
               .gridCellColumns(3)
           }
