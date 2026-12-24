@@ -108,8 +108,11 @@ final class LiveTranslation {
   @ObservationIgnored private var heardSamples = 0
   /// Two languages macOS has to download before it translates one into the other.
   struct Missing: Equatable {
-    let source: Locale.Language
+    /// The language heard, once it is: before anything is said it is not known.
+    var source: Locale.Language?
     let target: Locale.Language
+    /// The languages that may be spoken, to choose the one to download with the target.
+    var sources: [Locale.Language] = []
   }
   /// What macOS lacks to translate the language being heard, if anything: said once, with
   /// a way to get it, rather than under every sentence.
@@ -309,13 +312,16 @@ final class LiveTranslation {
       default: break
       }
     }
-    // English is the likeliest to be heard, then the language of this Mac.
+    guard !downloadable.isEmpty else { return nil }
+    // English is the likeliest to be heard, then the language of this Mac, then the others.
     let likely = ["en", Locale.current.language.languageCode?.identifier ?? "en"]
-    let source =
-      likely.lazy.compactMap { wanted in
-        downloadable.first { Translator.code(of: $0) == wanted }
-      }.first ?? downloadable.first
-    return source.map { Missing(source: $0, target: target) }
+    func rank(_ language: Locale.Language) -> Int {
+      likely.firstIndex(of: Translator.code(of: language)) ?? likely.count
+    }
+    let sources = downloadable.sorted {
+      (rank($0), Translator.name($0)) < (rank($1), Translator.name($1))
+    }
+    return Missing(target: target, sources: sources)
   }
 
   /// The app quits while words are being followed: they are kept all the same.
@@ -844,9 +850,13 @@ private struct LiveTranslationView: View {
     HStack(spacing: 10) {
       Image(systemName: "arrow.down.circle").foregroundStyle(Theme.accent)
       Text(
-        "macOS has to download \(Translator.name(missing.source)) and"
-          + " \(Translator.name(missing.target)) before it can translate. It does so once, and"
-          + " translates on this Mac afterwards."
+        (missing.source.map {
+          "macOS has to download \(Translator.name($0)) and \(Translator.name(missing.target))"
+            + " before it can translate."
+        }
+          ?? "To translate into \(Translator.name(missing.target)), macOS has to download it"
+          + " along with the language that will be spoken.")
+          + " It does so once, and translates on this Mac afterwards."
           + (AppleIntelligence.canBeTurnedOn ? " Turning on Apple Intelligence works too." : "")
       )
       .font(.system(size: 12))
@@ -857,11 +867,24 @@ private struct LiveTranslationView: View {
         Button("Apple Intelligence…") { AppleIntelligence.openSettings() }
           .help("With Apple Intelligence on, macOS translates without these downloads")
       }
-      Button("Download…") {
-        download = TranslationSession.Configuration(
-          source: missing.source, target: missing.target)
+      if let source = missing.source {
+        Button("Download…") {
+          download = TranslationSession.Configuration(source: source, target: missing.target)
+        }
+      } else {
+        // Which language will be spoken is the user's to say.
+        Menu("Download…") {
+          Section("Language Spoken") {
+            ForEach(missing.sources, id: \.self) { source in
+              Button(Translator.name(source)) {
+                download = TranslationSession.Configuration(
+                  source: source, target: missing.target)
+              }
+            }
+          }
+        }
+        .fixedSize()
       }
-      .help("macOS shows the languages and asks before it downloads them")
     }
     .padding(.horizontal, 14)
     .padding(.vertical, 10)
