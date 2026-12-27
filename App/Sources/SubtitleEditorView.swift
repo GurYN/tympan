@@ -555,119 +555,210 @@ private struct SubtitleStylePanel: View {
 
   private static let families = NSFontManager.shared.availableFontFamilies
 
+  private enum Tab: CaseIterable {
+    case text, background, speakers, picture
+
+    var title: String {
+      switch self {
+      case .text: "Text"
+      case .background: "Background"
+      case .speakers: "Speakers"
+      case .picture: "Picture"
+      }
+    }
+
+    var symbol: String {
+      switch self {
+      case .text: "textformat"
+      case .background: "rectangle.bottomthird.inset.filled"
+      case .speakers: "person.2"
+      case .picture: "photo"
+      }
+    }
+
+    var help: String {
+      switch self {
+      case .text: "The text of the subtitles and where they are in the picture"
+      case .background: "What is behind the text of the subtitles"
+      case .speakers: "Who talks: their names and their colors"
+      case .picture: "The video itself: its shape and its colors"
+      }
+    }
+  }
+
+  @State private var tab = Tab.text
+
+  /// The tab shown: a video without speakers has no tab for them.
+  private var shown: Tab { tab == .speakers && speakers.isEmpty ? .text : tab }
+
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 18) {
-        section("Text") {
-          row("Font") {
-            Picker("Font", selection: $style.fontFamily) {
-              Text("System").tag("")
-              Divider()
-              ForEach(Self.families, id: \.self) { Text($0).tag($0) }
+    VStack(spacing: 0) {
+      tabs
+      Rectangle().fill(Theme.stroke).frame(height: 1)
+      ScrollView {
+        VStack(alignment: .leading, spacing: 18) {
+          switch shown {
+          case .text:
+            section("Text") {
+              row("Font") {
+                Picker("Font", selection: $style.fontFamily) {
+                  Text("System").tag("")
+                  Divider()
+                  ForEach(Self.families, id: \.self) { Text($0).tag($0) }
+                }
+                .labelsHidden()
+                .controlSize(.small)
+              }
+              slider("Size", $style.fontSize, in: 0.02...0.14)
+              row("Color") {
+                ColorPicker(
+                  "Text color", selection: color($style.textColor), supportsOpacity: false
+                )
+                .labelsHidden()
+                Spacer()
+                Toggle("Bold", isOn: $style.isBold).toggleStyle(.checkbox).controlSize(.small)
+              }
+              slider("Outline", $style.outline, in: 0...0.008)
+              row("Shadow") {
+                Toggle("Shadow", isOn: $style.hasShadow)
+                  .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                Spacer()
+              }
+              slider("Line width", $style.maxWidth, in: 0.3...1)
             }
-            .labelsHidden()
-            .controlSize(.small)
-          }
-          slider("Size", $style.fontSize, in: 0.02...0.14)
-          row("Color") {
-            ColorPicker("Text color", selection: color($style.textColor), supportsOpacity: false)
+            section("Position") {
+              HStack(spacing: 6) {
+                Button("Top") { (style.x, style.y) = (0.5, 0.08) }
+                Button("Middle") { (style.x, style.y) = (0.5, 0.5) }
+                Button("Bottom") { (style.x, style.y) = (0.5, 0.92) }
+              }
+              .buttonStyle(TileButtonStyle())
+              slider("Across", $style.x, in: 0...1)
+              slider("Down", $style.y, in: 0...1)
+            }
+          case .background:
+            section("Background") {
+              Picker("Background", selection: $style.background) {
+                Text("None").tag(SubtitleStyle.Background.none)
+                Text("Box").tag(SubtitleStyle.Background.box)
+                Text("Band").tag(SubtitleStyle.Background.band)
+              }
               .labelsHidden()
-            Spacer()
-            Toggle("Bold", isOn: $style.isBold).toggleStyle(.checkbox).controlSize(.small)
-          }
-          slider("Outline", $style.outline, in: 0...0.008)
-          row("Shadow") {
-            Toggle("Shadow", isOn: $style.hasShadow)
-              .labelsHidden().toggleStyle(.switch).controlSize(.mini)
-            Spacer()
-          }
-          slider("Line width", $style.maxWidth, in: 0.3...1)
-        }
-        section("Background") {
-          Picker("Background", selection: $style.background) {
-            Text("None").tag(SubtitleStyle.Background.none)
-            Text("Box").tag(SubtitleStyle.Background.box)
-            Text("Band").tag(SubtitleStyle.Background.band)
-          }
-          .labelsHidden()
-          .pickerStyle(.segmented)
-          .controlSize(.small)
-          Group {
-            row("Color") {
-              ColorPicker(
-                "Background color", selection: color($style.backgroundColor),
-                supportsOpacity: false
-              )
+              .pickerStyle(.segmented)
+              .controlSize(.small)
+              Group {
+                row("Color") {
+                  ColorPicker(
+                    "Background color", selection: color($style.backgroundColor),
+                    supportsOpacity: false
+                  )
+                  .labelsHidden()
+                  Spacer()
+                }
+                slider("Opacity", $style.backgroundOpacity, in: 0...1)
+                slider("Blur", $style.backgroundBlur, in: 0...1)
+                if style.background == .box {
+                  slider("Corners", $style.cornerRadius, in: 0...1)
+                }
+                slider("Padding", $style.padding, in: 0...0.06)
+              }
+              .disabled(style.background == .none)
+              .opacity(style.background == .none ? 0.4 : 1)
+            }
+          case .speakers:
+            section("Speakers") {
+              Picker("Speakers", selection: $style.speakers) {
+                Text("Hidden").tag(SubtitleStyle.Speakers.none)
+                Text("Name").tag(SubtitleStyle.Speakers.name)
+                Text("Color").tag(SubtitleStyle.Speakers.color)
+              }
               .labelsHidden()
-              Spacer()
+              .pickerStyle(.segmented)
+              .controlSize(.small)
+              .help("Write who talks before what they say, or give each speaker a color")
+              // Their colors and names, as in the transcript: changed here, changed there.
+              ForEach(speakers, id: \.self) { speaker in
+                SubtitleSpeakerRow(
+                  speaker: speaker, name: name(speaker), color: color(speaker),
+                  setColor: { setColor(speaker, $0) }, rename: { rename(speaker, $0) })
+              }
             }
-            slider("Opacity", $style.backgroundOpacity, in: 0...1)
-            slider("Blur", $style.backgroundBlur, in: 0...1)
-            if style.background == .box {
-              slider("Corners", $style.cornerRadius, in: 0...1)
+          case .picture:
+            if isUpright {
+              section("Shape") {
+                Picker("Shape", selection: $picture.fillsLandscape) {
+                  Text("Upright").tag(false)
+                  Text("Wide").tag(true)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .controlSize(.small)
+                .help(
+                  "Wide makes a 16:9 video of an upright one: it stays whole in the middle, over "
+                    + "itself blurred")
+              }
             }
-            slider("Padding", $style.padding, in: 0...0.06)
+            section("Colors") {
+              slider("Brightness", $picture.brightness, in: -1...1)
+              slider("Contrast", $picture.contrast, in: -1...1)
+              slider("Saturation", $picture.saturation, in: -1...1)
+            }
           }
-          .disabled(style.background == .none)
-          .opacity(style.background == .none ? 0.4 : 1)
         }
-        if !speakers.isEmpty {
-          section("Speakers") {
-            Picker("Speakers", selection: $style.speakers) {
-              Text("Hidden").tag(SubtitleStyle.Speakers.none)
-              Text("Name").tag(SubtitleStyle.Speakers.name)
-              Text("Color").tag(SubtitleStyle.Speakers.color)
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .controlSize(.small)
-            .help("Write who talks before what they say, or give each speaker a color")
-            // Their colors and names, as in the transcript: changed here, changed there.
-            ForEach(speakers, id: \.self) { speaker in
-              SubtitleSpeakerRow(
-                speaker: speaker, name: name(speaker), color: color(speaker),
-                setColor: { setColor(speaker, $0) }, rename: { rename(speaker, $0) })
-            }
-          }
-        }
-        section("Position") {
-          HStack(spacing: 6) {
-            Button("Top") { (style.x, style.y) = (0.5, 0.08) }
-            Button("Middle") { (style.x, style.y) = (0.5, 0.5) }
-            Button("Bottom") { (style.x, style.y) = (0.5, 0.92) }
-          }
-          .buttonStyle(TileButtonStyle())
-          slider("Across", $style.x, in: 0...1)
-          slider("Down", $style.y, in: 0...1)
-        }
-        section("Picture") {
-          if isUpright {
-            Picker("Shape", selection: $picture.fillsLandscape) {
-              Text("Upright").tag(false)
-              Text("Wide").tag(true)
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .controlSize(.small)
-            .help(
-              "Wide makes a 16:9 video of an upright one: it stays whole in the middle, over "
-                + "itself blurred")
-          }
-          slider("Brightness", $picture.brightness, in: -1...1)
-          slider("Contrast", $picture.contrast, in: -1...1)
-          slider("Saturation", $picture.saturation, in: -1...1)
-          Button("Reset the Picture") { picture.resetColors() }
-            .buttonStyle(TileButtonStyle())
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      Rectangle().fill(Theme.stroke).frame(height: 1)
+      // What brings back the start of what the tab sets, always in reach.
+      HStack {
+        if shown == .picture {
+          Button("Reset the Colors") { picture.resetColors() }
             .disabled(picture.keepsColors)
             .help("Show the video in its own colors")
+        } else {
+          Button("Reset the Look") { reset?() }
+            .disabled(reset == nil)
+            .help("Bring back the look subtitles start with; the picture is left as it is set")
         }
-        Button("Reset the Look") { reset?() }
-          .buttonStyle(TileButtonStyle())
-          .disabled(reset == nil)
-          .help("Bring back the look subtitles start with; the picture is left as it is set")
+        Spacer()
       }
-      .padding(16)
+      .buttonStyle(TileButtonStyle())
+      .padding(12)
     }
+  }
+
+  private var tabs: some View {
+    HStack(spacing: 2) {
+      ForEach(Tab.allCases.filter { $0 != .speakers || !speakers.isEmpty }, id: \.self) { item in
+        let isShown = item == shown
+        Button {
+          tab = item
+        } label: {
+          VStack(spacing: 4) {
+            Image(systemName: item.symbol).font(.system(size: 14, weight: .medium))
+            Text(item.title)
+              .font(.system(size: 10.5, weight: .medium))
+              .lineLimit(1)
+              .fixedSize()
+          }
+          // As wide as its title: the titles are not of the same length.
+          .frame(minWidth: 40)
+          .padding(.horizontal, 7)
+          .padding(.vertical, 7)
+          .foregroundStyle(isShown ? Theme.accent : Theme.textSecondary)
+          .background(
+            isShown ? Theme.accent.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 7)
+          )
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(item.help)
+        .accessibilityAddTraits(isShown ? .isSelected : [])
+        if item != .picture { Spacer(minLength: 0) }
+      }
+    }
+    .padding(.horizontal, 6)
+    .padding(.vertical, 8)
   }
 
   private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
