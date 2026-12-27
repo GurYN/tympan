@@ -258,7 +258,7 @@ private struct SubtitleStage: View {
 }
 
 /// The picture of a player, without the controls of the system.
-private struct PlayerPicture: NSViewRepresentable {
+struct PlayerPicture: NSViewRepresentable {
   let player: AVPlayer
 
   final class Picture: NSView {

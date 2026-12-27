@@ -2,32 +2,89 @@ import AVFoundation
 import Observation
 import SwiftUI
 
-/// Plays the recording kept with a transcript, and says where it is: the transcript follows.
+/// Plays what a transcript was made from, and says where it is: the transcript follows. That
+/// is the video itself when it is still there, with its picture, or else the sound kept
+/// with the transcript.
 @MainActor
 @Observable
 final class TranscriptPlayer {
   private(set) var isAvailable = false
   private(set) var isPlaying = false
+  /// True when what is played is a video: its picture can be shown.
+  private(set) var hasPicture = false
+  /// The width of the picture over its height.
+  private(set) var pictureRatio: CGFloat = 16 / 9
   /// Seconds from the start of the recording.
   private(set) var time: Double = 0
   private(set) var duration: Double = 0
   var rate: Float = 1 {
-    didSet { player?.rate = rate }
+    didSet {
+      player.defaultRate = rate
+      if isPlaying { player.rate = rate }
+    }
   }
 
-  @ObservationIgnored private var player: AVAudioPlayer?
-  @ObservationIgnored private var ticker: Task<Void, Never>?
+  /// Shows the picture, in a layer.
+  @ObservationIgnored let player = AVPlayer()
+  @ObservationIgnored private var ticker: Any?
+  @ObservationIgnored private var ending: NSObjectProtocol?
+  /// Counts what was loaded: a file that takes a while to open may no longer be wanted.
+  @ObservationIgnored private var loads = 0
 
-  /// Takes the recording of the transcript shown; nil when its sound was not kept.
+  /// Takes the video or the recording of the transcript shown; nil when it has neither.
   func load(_ url: URL?) {
     pause()
-    player = url.flatMap { try? AVAudioPlayer(contentsOf: $0) }
-    player?.enableRate = true
-    player?.rate = rate
-    player?.prepareToPlay()
-    isAvailable = player != nil
-    duration = player?.duration ?? 0
-    time = 0
+    player.replaceCurrentItem(with: nil)
+    loads += 1
+    (isAvailable, hasPicture, duration, time) = (false, false, 0, 0)
+    guard let url else { return }
+    let load = loads
+    Task {
+      let asset = AVURLAsset(url: url)
+      guard (try? await asset.load(.isPlayable)) == true,
+        let length = try? await asset.load(.duration).seconds, length.isFinite
+      else { return }
+      let picture = try? await asset.loadTracks(withMediaType: .video).first
+      let size = try? await picture?.load(.naturalSize, .preferredTransform)
+      guard load == loads else { return }
+      let item = AVPlayerItem(asset: asset)
+      // A voice played faster or slower keeps its pitch.
+      item.audioTimePitchAlgorithm = .timeDomain
+      player.replaceCurrentItem(with: item)
+      player.defaultRate = rate
+      watch(item)
+      duration = length
+      if let size {
+        let shown = size.0.applying(size.1)
+        if shown.height != 0 { pictureRatio = abs(shown.width / shown.height) }
+      }
+      hasPicture = picture != nil
+      isAvailable = true
+    }
+  }
+
+  private func watch(_ item: AVPlayerItem) {
+    if ticker == nil {
+      ticker = player.addPeriodicTimeObserver(
+        forInterval: CMTime(value: 1, timescale: 12), queue: .main
+      ) { [weak self] time in
+        MainActor.assumeIsolated {
+          guard let self, self.isPlaying else { return }
+          self.time = time.seconds
+        }
+      }
+    }
+    if let ending { NotificationCenter.default.removeObserver(ending) }
+    ending = NotificationCenter.default.addObserver(
+      forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated {
+        // Reached the end: ready to play again from the start.
+        self?.isPlaying = false
+        self?.time = 0
+        self?.player.seek(to: .zero)
+      }
+    }
   }
 
   func toggle() {
@@ -36,44 +93,28 @@ final class TranscriptPlayer {
 
   /// Plays from where it is, or from `start`.
   func play(from start: Double? = nil) {
-    guard let player else { return }
-    if let start { player.currentTime = min(max(0, start), duration) }
-    player.play()
+    guard isAvailable else { return }
+    if let start { seek(to: start) }
+    player.rate = rate
     isPlaying = true
-    time = player.currentTime
-    ticker?.cancel()
-    ticker = Task { [weak self] in
-      while !Task.isCancelled {
-        try? await Task.sleep(for: .milliseconds(80))
-        guard let self, let player = self.player, !Task.isCancelled else { return }
-        if player.isPlaying {
-          self.time = player.currentTime
-        } else {
-          // Reached the end.
-          self.isPlaying = false
-          self.time = 0
-          return
-        }
-      }
-    }
   }
 
   func pause() {
-    ticker?.cancel()
-    ticker = nil
-    player?.pause()
+    player.pause()
     isPlaying = false
-    if let player { time = player.currentTime }
   }
 
   func seek(to seconds: Double) {
-    guard let player else { return }
-    player.currentTime = min(max(0, seconds), duration)
-    time = player.currentTime
+    guard isAvailable else { return }
+    time = min(max(0, seconds), duration)
+    player.seek(
+      to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero,
+      toleranceAfter: .zero)
   }
 }
 
-/// The bar under a transcript whose sound was kept: play, where it is, how fast.
+/// The bar under a transcript that can be listened to: play, where it is, how fast, and the
+/// picture of a video.
 struct PlayerBar: View {
   let player: TranscriptPlayer
 
@@ -124,9 +165,22 @@ struct PlayerBar: View {
       .foregroundStyle(Theme.textSecondary)
       .fixedSize()
       .help("Playback speed")
+
+      if player.hasPicture {
+        // The video, small, at the end of the bar: it plays along.
+        let height: CGFloat = 54
+        PlayerPicture(player: player.player)
+          .frame(width: min(max(height * player.pictureRatio, 40), 120), height: height)
+          .background(.black)
+          .clipShape(RoundedRectangle(cornerRadius: 6))
+          .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.stroke))
+          .onTapGesture { player.toggle() }
+          .help("The video of this transcript. Click to play or pause.")
+          .accessibilityLabel("Video")
+      }
     }
     .padding(.horizontal, 20)
-    .frame(height: 52)
+    .frame(height: player.hasPicture ? 70 : 52)
     .background(Theme.sidebar.opacity(0.6))
   }
 
