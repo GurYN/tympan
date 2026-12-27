@@ -16,7 +16,7 @@ struct SubtitleTimeline: View {
   /// The subtitle the pointer holds, as it was when it was taken.
   @State private var held: SubtitleCue?
 
-  private static let rulerHeight: CGFloat = 22
+  private static let rulerHeight: CGFloat = 26
   private static let scales = 4.0...400.0
 
   var body: some View {
@@ -44,7 +44,7 @@ struct SubtitleTimeline: View {
   // MARK: Buttons
 
   private var tools: some View {
-    HStack(spacing: 6) {
+    HStack(spacing: 8) {
       tool("Split", "scissors", editor.canSplit, "Cut the subtitle on screen where the video is") {
         editor.split()
       }
@@ -58,7 +58,7 @@ struct SubtitleTimeline: View {
       .keyboardShortcut("j")
       tool("Add", "plus", editor.canAdd, "Add a subtitle where the video is") { editor.add() }
       tool("Delete", "trash", editor.target != nil, "Delete this subtitle") { editor.remove() }
-      Rectangle().fill(Theme.stroke).frame(width: 1, height: 18).padding(.horizontal, 4)
+      Rectangle().fill(Theme.stroke).frame(width: 1, height: 20).padding(.horizontal, 8)
       tool("Undo", "arrow.uturn.backward", editor.canUndo, "Take the last change back") {
         editor.undo()
       }
@@ -87,8 +87,9 @@ struct SubtitleTimeline: View {
       Image(systemName: "plus.magnifyingglass").foregroundStyle(Theme.textTertiary)
     }
     .font(.system(size: 12))
-    .padding(.horizontal, 12)
-    .frame(height: 42)
+    .padding(.horizontal, 16)
+    .frame(height: 54)
+    .background(Theme.background)
   }
 
   private func tool(
@@ -109,16 +110,21 @@ struct SubtitleTimeline: View {
   private func time(at x: CGFloat) -> Double { origin + x / scale }
 
   private func track(height: CGFloat) -> some View {
-    // The subtitles on one line, the sound of the video under them.
-    let free = max(40, height - Self.rulerHeight - 14)
-    let blocks = CGRect(x: 0, y: Self.rulerHeight + 5, width: width, height: free * 0.58)
-    let sound = CGRect(x: 0, y: blocks.maxY + 4, width: width, height: free * 0.42)
+    // The subtitles on one line, the sound of the video under them, with room around each.
+    let free = max(40, height - Self.rulerHeight - 40)
+    let blocks = CGRect(x: 0, y: Self.rulerHeight + 14, width: width, height: free * 0.56)
+    let sound = CGRect(x: 0, y: blocks.maxY + 12, width: width, height: free * 0.44)
     let visible = editor.document.cues.filter {
       $0.end > origin && $0.start < origin + width / scale
     }
     let shown = editor.shown?.id
     return ZStack(alignment: .topLeading) {
       Canvas { context, size in
+        // Each line on its own band.
+        for band in [blocks, sound] {
+          context.fill(
+            Path(band.insetBy(dx: 0, dy: -5)), with: .color(.white.opacity(0.03)))
+        }
         drawRuler(in: &context, size: size)
         drawSound(in: &context, rect: sound)
       }
@@ -170,14 +176,18 @@ struct SubtitleTimeline: View {
     var mark = (origin / step).rounded(.down) * step
     while mark <= origin + size.width / scale {
       let at = x(of: mark)
+      // A mark on the ruler, and a faint line down the bands under it.
       context.fill(
-        Path(CGRect(x: at, y: 0, width: 1, height: Self.rulerHeight)),
-        with: .color(.white.opacity(0.14)))
+        Path(CGRect(x: at, y: Self.rulerHeight - 9, width: 1, height: 9)),
+        with: .color(.white.opacity(0.22)))
+      context.fill(
+        Path(CGRect(x: at, y: Self.rulerHeight, width: 1, height: size.height)),
+        with: .color(.white.opacity(0.035)))
       context.draw(
         Text(Self.label(mark, step: step))
           .font(.system(size: 10, weight: .medium).monospacedDigit())
           .foregroundStyle(Theme.textTertiary),
-        at: CGPoint(x: at + 5, y: Self.rulerHeight / 2), anchor: .leading)
+        at: CGPoint(x: at + 6, y: Self.rulerHeight / 2 - 1), anchor: .leading)
       mark += step
     }
     context.fill(
@@ -343,6 +353,12 @@ private struct TimelineBlock: View {
         isSelected ? Theme.accentDeep.opacity(0.75) : Theme.surfaceRaised.opacity(0.92),
         in: shape
       )
+      // Who talks, in their color.
+      .overlay(alignment: .top) {
+        if let speaker = cue.speaker {
+          Rectangle().fill(Color(SubtitleStyle.color(of: speaker))).frame(height: 2.5)
+        }
+      }
       .overlay(
         shape.strokeBorder(
           isSelected

@@ -53,6 +53,9 @@ final class AppModel {
   @ObservationIgnored private(set) lazy var livePanel = LiveTranslationPanel(model: self)
   /// Opens one of the app's windows; set by the menu bar label, the only view alive from launch.
   @ObservationIgnored var openWindow: (String) -> Void = { _ in }
+  /// The translation the main window shows of an entry whose subtitle editor is asked for:
+  /// the editor opens in that language, and takes the request away.
+  var subtitleLanguages: [Int64: String] = [:]
 
   /// While the first-run window shows its test field, dictated text goes there.
   var onboardingText = ""

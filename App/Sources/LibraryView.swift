@@ -401,6 +401,10 @@ struct LibraryView: View {
       // Only a transcribed file can have a video.
       if let entry, entry.source == .file, !entry.transcript.words.isEmpty {
         Button {
+          // The subtitles open in the language the transcript is shown in.
+          if let shownLanguage, !shownLines.isEmpty {
+            model.subtitleLanguages[entry.id] = shownLanguage
+          }
           openWindow(id: WindowID.subtitles, value: entry.id)
           WindowPresenter.bringForward()
         } label: {

@@ -59,7 +59,7 @@ struct TympanApp: App {
       }
     }
     .windowStyle(.hiddenTitleBar)
-    .defaultSize(width: 1180, height: 720)
+    .defaultSize(width: 1240, height: 820)
     .defaultLaunchBehavior(.suppressed)
     .restorationBehavior(.disabled)
     // Opening a file with Tympan must not open this window: the app delegate handles it.

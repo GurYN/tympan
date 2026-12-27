@@ -18,7 +18,7 @@ struct SubtitleEditorView: View {
         Color.clear
       }
     }
-    .frame(minWidth: 980, minHeight: 640)
+    .frame(minWidth: 980, minHeight: 700)
     .ignoresSafeArea()
     .foregroundStyle(Theme.text)
     .tint(Theme.accent)
@@ -29,7 +29,12 @@ struct SubtitleEditorView: View {
       guard editor == nil else { return }
       let opened = SubtitleEditor(entry: entry, history: model.history)
       editor = opened
-      await opened.open()
+      await opened.open(in: model.subtitleLanguages.removeValue(forKey: entry))
+    }
+    // Asked for again from the main window while it is open, in another language.
+    .onChange(of: model.subtitleLanguages[entry]) {
+      guard let language = model.subtitleLanguages.removeValue(forKey: entry) else { return }
+      editor?.show(language)
     }
     .onDisappear { editor?.close() }
   }
@@ -54,7 +59,7 @@ struct SubtitleEditorView: View {
           panes(editor)
           Rectangle().fill(Theme.stroke).frame(height: 1)
           SubtitleTimeline(editor: editor)
-            .frame(height: 176)
+            .frame(height: 232)
         }
         .background(
           EventCatcher(mask: .keyDown) { event, view in press(event, in: view, editor) })
@@ -74,9 +79,12 @@ struct SubtitleEditorView: View {
         SubtitleTransport(editor: editor)
       }
       Rectangle().fill(Theme.stroke).frame(width: 1)
-      SubtitleStylePanel(style: Bindable(editor).document.style, reset: editor.resetStyle)
-        .frame(width: 270)
-        .background(Theme.sidebar)
+      SubtitleStylePanel(
+        style: Bindable(editor).document.style, hasSpeakers: !editor.speakers.isEmpty,
+        reset: editor.resetStyle
+      )
+      .frame(width: 270)
+      .background(Theme.sidebar)
     }
   }
 
@@ -109,6 +117,9 @@ struct SubtitleEditorView: View {
         .lineLimit(1)
         .truncationMode(.middle)
       Chip(text: "Subtitles", symbol: "captions.bubble", tint: Theme.accent)
+      if !editor.languages.isEmpty || editor.document.language != nil {
+        languageMenu(editor)
+      }
       Spacer()
       switch editor.export {
       case .running(let done):
@@ -144,6 +155,32 @@ struct SubtitleEditorView: View {
     .padding(.leading, 84)
     .padding(.trailing, 16)
     .frame(height: 52)
+  }
+
+  /// The language of the subtitles: as it was said, or one of the translations.
+  private func languageMenu(_ editor: SubtitleEditor) -> some View {
+    let shown = editor.document.language
+    return Menu {
+      Toggle("Original", isOn: Binding(get: { shown == nil }, set: { _ in editor.show(nil) }))
+      Divider()
+      ForEach(editor.languages, id: \.self) { language in
+        Toggle(
+          Translator.name(of: language),
+          isOn: Binding(get: { shown == language }, set: { _ in editor.show(language) }))
+      }
+    } label: {
+      Label(shown.map(Translator.name) ?? "Original", systemImage: "translate")
+        .font(.system(size: 12.5, weight: .medium))
+        .foregroundStyle(Theme.text)
+    }
+    .menuStyle(.borderlessButton)
+    .fixedSize()
+    .tint(Theme.text)
+    .padding(.horizontal, 9)
+    .frame(height: 28)
+    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
+    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.stroke))
+    .help("The language of the subtitles")
   }
 
   private func exportButton(_ editor: SubtitleEditor) -> some View {
@@ -296,11 +333,17 @@ private struct SubtitleCueList: View {
     ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 2) {
-          ForEach(editor.document.cues) { cue in
+          let cues = editor.document.cues
+          ForEach(Array(cues.enumerated()), id: \.element.id) { index, cue in
             SubtitleCueRow(
               cue: cue,
               text: Binding(get: { cue.text }, set: { editor.setText($0, of: cue.id) }),
-              isShown: cue.id == shown, isSelected: cue.id == editor.selection
+              isShown: cue.id == shown, isSelected: cue.id == editor.selection,
+              speakers: editor.speakers,
+              // Named where the speaker changes, as in the transcript.
+              namesSpeaker: index == 0 || cues[index - 1].speaker != cue.speaker,
+              name: editor.name,
+              setSpeaker: { editor.setSpeaker($0, of: cue.id) }
             ) {
               editor.selection = cue.id
               editor.seek(to: cue.start)
@@ -329,10 +372,66 @@ private struct SubtitleCueRow: View {
   @Binding var text: String
   let isShown: Bool
   let isSelected: Bool
+  /// The speakers of the transcript, to say who talks in this subtitle; empty when they
+  /// were not told apart.
+  let speakers: [Int]
+  let namesSpeaker: Bool
+  let name: (Int) -> String
+  let setSpeaker: (Int?) -> Void
   let show: () -> Void
   @State private var isHovered = false
 
   var body: some View {
+    VStack(alignment: .leading, spacing: 3) {
+      if !speakers.isEmpty, namesSpeaker { speakerMenu }
+      line
+    }
+    .contextMenu {
+      if !speakers.isEmpty { Menu("Speaker") { speakerChoices } }
+    }
+    .padding(.horizontal, 8)
+    .padding(.vertical, 7)
+    .background(
+      isShown ? Theme.accent.opacity(0.16) : isHovered ? Color.white.opacity(0.05) : .clear,
+      in: RoundedRectangle(cornerRadius: 8)
+    )
+    .overlay(
+      RoundedRectangle(cornerRadius: 8).strokeBorder(isSelected ? Theme.accent : .clear)
+    )
+    .onHover { isHovered = $0 }
+  }
+
+  /// Who talks, in their color: a menu that gives the subtitle to someone else.
+  private var speakerMenu: some View {
+    let tint = cue.speaker.map { Color(SubtitleStyle.color(of: $0)) } ?? Theme.textTertiary
+    return Menu {
+      speakerChoices
+    } label: {
+      HStack(spacing: 5) {
+        Circle().fill(tint).frame(width: 6, height: 6)
+        Text(cue.speaker.map(name) ?? "Nobody").font(.system(size: 10.5, weight: .semibold))
+      }
+      .foregroundStyle(tint)
+    }
+    .menuStyle(.button)
+    .buttonStyle(.plain)
+    .menuIndicator(.hidden)
+    .fixedSize()
+    .padding(.leading, 50)
+    .help("Who talks in this subtitle")
+  }
+
+  @ViewBuilder private var speakerChoices: some View {
+    ForEach(speakers, id: \.self) { speaker in
+      Toggle(
+        name(speaker),
+        isOn: Binding(get: { cue.speaker == speaker }, set: { _ in setSpeaker(speaker) }))
+    }
+    Divider()
+    Toggle("Nobody", isOn: Binding(get: { cue.speaker == nil }, set: { _ in setSpeaker(nil) }))
+  }
+
+  private var line: some View {
     HStack(alignment: .firstTextBaseline, spacing: 10) {
       Button(action: show) {
         Text(Formatting.clock(cue.start))
@@ -348,16 +447,13 @@ private struct SubtitleCueRow: View {
         .font(.system(size: 13))
         .lineSpacing(3)
     }
-    .padding(.horizontal, 8)
-    .padding(.vertical, 7)
-    .background(
-      isShown ? Theme.accent.opacity(0.16) : isHovered ? Color.white.opacity(0.05) : .clear,
-      in: RoundedRectangle(cornerRadius: 8)
-    )
-    .overlay(
-      RoundedRectangle(cornerRadius: 8).strokeBorder(isSelected ? Theme.accent : .clear)
-    )
-    .onHover { isHovered = $0 }
+  }
+}
+
+extension Color {
+  /// A color of the subtitles, for the editor to show it.
+  init(_ color: SubtitleColor) {
+    self.init(.sRGB, red: color.red, green: color.green, blue: color.blue)
   }
 }
 
@@ -366,6 +462,8 @@ private struct SubtitleCueRow: View {
 /// The settings of the subtitles' look.
 private struct SubtitleStylePanel: View {
   @Binding var style: SubtitleStyle
+  /// True when the speakers of the transcript were told apart.
+  let hasSpeakers: Bool
   let reset: () -> Void
 
   private static let families = NSFontManager.shared.availableFontFamilies
@@ -425,6 +523,19 @@ private struct SubtitleStylePanel: View {
           }
           .disabled(style.background == .none)
           .opacity(style.background == .none ? 0.4 : 1)
+        }
+        if hasSpeakers {
+          section("Speakers") {
+            Picker("Speakers", selection: $style.speakers) {
+              Text("Hidden").tag(SubtitleStyle.Speakers.none)
+              Text("Name").tag(SubtitleStyle.Speakers.name)
+              Text("Color").tag(SubtitleStyle.Speakers.color)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .controlSize(.small)
+            .help("Write who talks before what they say, or give each speaker a color")
+          }
         }
         section("Position") {
           HStack(spacing: 6) {

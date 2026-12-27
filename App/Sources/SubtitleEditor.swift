@@ -53,6 +53,10 @@ final class SubtitleEditor {
   nonisolated static let peakRate = 50.0
   /// Where the words start and end, in order: the ends of a subtitle are drawn to them.
   private(set) var wordTimes: [Double] = []
+  /// The languages the transcript was translated into, by name: the subtitles can be in any.
+  private(set) var languages: [String] = []
+  /// The speakers of the transcript; empty when they were not told apart.
+  private(set) var speakers: [Int] = []
 
   private(set) var isPlaying = false
   /// Seconds from the start of the video.
@@ -71,6 +75,8 @@ final class SubtitleEditor {
   @ObservationIgnored private var exporting: Task<Void, Never>?
   @ObservationIgnored private var listening: Task<Void, Never>?
   @ObservationIgnored private var words: [Word] = []
+  @ObservationIgnored private var transcript = Transcript.empty
+  @ObservationIgnored private var translations: [String: [String: String]] = [:]
   /// The time the video is asked to show while it is still going to another.
   @ObservationIgnored private var wanted: Double?
   @ObservationIgnored private var isSeeking = false
@@ -87,22 +93,30 @@ final class SubtitleEditor {
     self.history = history
   }
 
-  /// Reads the entry, its subtitles and its video.
-  func open() async {
+  /// Reads the entry, its subtitles and its video. `language` is the translation the main
+  /// window shows: the subtitles open in it.
+  func open(in language: String? = nil) async {
     guard let entry = history.entry(id: entry) else {
       stage = .needsVideo("This transcription is no longer in the history.")
       return
     }
     title = LibraryView.title(source: entry.source, name: entry.sourceName)
+    transcript = entry.transcript
     words = entry.transcript.words
     wordTimes = Set(words.flatMap { [$0.start, $0.end] }).sorted()
-    document =
+    speakers = entry.transcript.speakers
+    readTranslations(of: entry)
+    var kept =
       history.subtitles(of: entry.id)
       ?? SubtitleDocument(transcript: entry.transcript, style: Self.lastStyle)
+    // The speakers may have been named since.
+    kept.speakerNames = entry.transcript.speakerNames
+    document = kept
     renderer.update(document)
     // Just read: there is nothing to keep yet.
     keeping?.cancel()
     keeping = nil
+    if let language { show(language) }
 
     guard entry.sourceFile != nil else {
       stage = .needsVideo(
@@ -227,6 +241,48 @@ final class SubtitleEditor {
       let composition = item.videoComposition
     else { return }
     item.videoComposition = composition.mutableCopy() as? AVVideoComposition
+  }
+
+  // MARK: Languages and speakers
+
+  private func readTranslations(of entry: HistoryEntry) {
+    translations = entry.translations.filter { !$0.value.isEmpty }
+    languages = translations.keys.sorted { Translator.name(of: $0) < Translator.name(of: $1) }
+  }
+
+  /// Shows the subtitles in a translation of the transcript, or, with nil, as it was said.
+  /// Each language keeps its own subtitles: the ones shown come back as they were left.
+  func show(_ language: String?) {
+    guard language != document.language else { return }
+    // A translation made since the window opened.
+    if let entry = history.entry(id: entry) { readTranslations(of: entry) }
+    if let language, translations[language] == nil, document.others[language] == nil { return }
+    var changed = document
+    changed.show(language) {
+      guard let language, let lines = translations[language] else {
+        return SubtitleDocument(transcript: transcript).cues
+      }
+      let sentences = Sentences.translated(SegmentList.segments(of: transcript).0, lines: lines)
+      return SubtitleDocument.cues(translated: sentences)
+    }
+    // The changes that can be taken back were made to the other language.
+    undone = []
+    redone = []
+    typing = nil
+    selection = nil
+    document = changed
+  }
+
+  func name(of speaker: Int) -> String {
+    transcript.name(of: speaker)
+  }
+
+  /// Says who talks in a subtitle; nil for nobody.
+  func setSpeaker(_ speaker: Int?, of id: SubtitleCue.ID) {
+    change { document in
+      guard let index = document.cues.firstIndex(where: { $0.id == id }) else { return }
+      document.cues[index].speaker = speaker
+    }
   }
 
   // MARK: Editing
