@@ -31,6 +31,19 @@ import TympanCore
     #expect(try store.entry(id: id)?.sourceFile == Data([4]))
   }
 
+  @Test func theColorsOfTheSpeakersAreKept() throws {
+    let store = try HistoryStore()
+    let id = try store.add(source: .file, duration: 2, transcript: transcript("Good day."))
+    #expect(try store.entry(id: id)?.speakerColors == [:])
+
+    let red = SubtitleColor(red: 1, green: 0, blue: 0)
+    try store.setSpeakerColors(id: id, to: [2: red])
+    #expect(try store.entry(id: id)?.speakerColors == [2: red])
+    // The transcript can still be corrected without losing them.
+    try store.update(id: id, transcript: transcript("Good day to you."))
+    #expect(try store.entry(id: id)?.speakerColors == [2: red])
+  }
+
   @Test func subtitlesAreKeptWithTheirEntryAndGoWithIt() throws {
     let store = try HistoryStore()
     let id = try store.add(source: .file, duration: 2, transcript: transcript("Good day."))

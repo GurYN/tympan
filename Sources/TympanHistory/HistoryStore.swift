@@ -38,6 +38,8 @@ public struct HistoryEntry: Identifiable, Sendable, Equatable {
   /// Where the file that was transcribed is, as a bookmark: it still finds a file that was
   /// moved or renamed. Nil for what did not come from a file.
   public var sourceFile: Data?
+  /// The colors chosen for its speakers, by number; the others have the color of their turn.
+  public var speakerColors: [Int: SubtitleColor] = [:]
 }
 
 public enum HistoryError: Error, Equatable, CustomStringConvertible {
@@ -190,7 +192,25 @@ public final class HistoryStore: Sendable {
           );
           """)
     }
+    migrator.registerMigration("v6") { db in
+      try db.execute(
+        sql: """
+          -- The colors chosen for the speakers, as JSON: {"1": {"red": 1, "green": 0, …}}.
+          ALTER TABLE entry ADD COLUMN speakerColors TEXT NOT NULL DEFAULT '{}';
+          """)
+    }
     return migrator
+  }
+
+  /// Keeps the colors chosen for the speakers of an entry.
+  public func setSpeakerColors(id: Int64, to colors: [Int: SubtitleColor]) throws(HistoryError) {
+    try perform { database in
+      let json = String(decoding: try JSONEncoder().encode(colors), as: UTF8.self)
+      try database.write { db in
+        try db.execute(
+          sql: "UPDATE entry SET speakerColors = ? WHERE id = ?", arguments: [json, id])
+      }
+    }
   }
 
   /// Keeps where the file of an entry is, in place of an earlier location.
@@ -409,12 +429,16 @@ public final class HistoryStore: Sendable {
           translations[kept["language"]] = try? JSONDecoder().decode(
             [String: String].self, from: Data((kept["lines"] as String).utf8))
         }
+        // Colors that cannot be read are the ones of their turn again.
+        let colors =
+          (try? JSONDecoder().decode(
+            [Int: SubtitleColor].self, from: Data((row["speakerColors"] as String).utf8))) ?? [:]
         return HistoryEntry(
           id: row["id"], date: row["date"],
           source: HistorySource(rawValue: row["source"]) ?? .file,
           sourceName: row["sourceName"], duration: row["duration"],
           transcript: Transcript(text: row["text"], words: words, speakerNames: names),
-          translations: translations, sourceFile: row["sourceFile"])
+          translations: translations, sourceFile: row["sourceFile"], speakerColors: colors)
       }
     }
   }

@@ -52,6 +52,14 @@ struct TympanApp: App {
     .handlesExternalEvents(matching: [])
 
     // One window a transcript: the subtitles of two videos can be worked on side by side.
+    Window("Video", id: WindowID.video) {
+      TranscriptVideoView(player: model.transcriptPlayer)
+    }
+    .defaultSize(width: 640, height: 360)
+    .defaultLaunchBehavior(.suppressed)
+    .restorationBehavior(.disabled)
+    .handlesExternalEvents(matching: [])
+
     WindowGroup("Subtitles", id: WindowID.subtitles, for: Int64.self) { $entry in
       if let entry {
         SubtitleEditorView(model: model, entry: entry)
@@ -112,6 +120,8 @@ enum WindowID {
   static let library = "library"
   /// The subtitle editor of a history entry.
   static let subtitles = "subtitles"
+  /// The video of the transcript shown, out of the bar that plays it.
+  static let video = "video"
 }
 
 /// The menu bar icon: one symbol per state (F4.3).

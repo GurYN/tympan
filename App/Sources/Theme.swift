@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import TympanCore
 
 /// The look of Tympan's windows: a dark surface tinted with the violet of the icon.
 enum Theme {
@@ -13,14 +14,10 @@ enum Theme {
   static let accentDeep = Color(red: 0.427, green: 0.29, blue: 0.91)
   static let danger = Color(red: 1, green: 0.42, blue: 0.478)
 
-  /// One colour per speaker, the same in the transcript and in the speakers panel.
-  static func speaker(_ number: Int) -> Color {
-    let palette = [
-      accent, Color(red: 0.36, green: 0.82, blue: 0.76), Color(red: 1, green: 0.69, blue: 0.36),
-      Color(red: 0.98, green: 0.52, blue: 0.72), Color(red: 0.55, green: 0.8, blue: 0.4),
-      Color(red: 0.45, green: 0.7, blue: 1),
-    ]
-    return palette[(max(number, 1) - 1) % palette.count]
+  /// The color of a speaker, the same in the transcript, in the speakers panel and in the
+  /// subtitles: the one chosen for them, or the one of their turn.
+  static func speaker(_ number: Int, chosen: [Int: SubtitleColor]) -> Color {
+    Color(chosen[number] ?? SubtitleStyle.color(of: number))
   }
 
   static let text = Color.white.opacity(0.93)

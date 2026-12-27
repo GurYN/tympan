@@ -20,7 +20,8 @@ struct LibraryView: View {
   @State private var notice: String?
   @State private var didCopy = false
   @State private var showsSpeakers = true
-  @State private var player = TranscriptPlayer()
+  private var player: TranscriptPlayer { model.transcriptPlayer }
+  @Environment(\.dismissWindow) private var dismissWindow
   /// The segments of the entry shown, as the transcript lists them.
   @State private var entrySegments: [Segment] = []
   /// The language shown under the transcript, when the entry is kept in one.
@@ -134,7 +135,10 @@ struct LibraryView: View {
         translator.language(of: entry?.id) ?? found
         ?? entry?.translations.keys.min { Translator.name(of: $0) < Translator.name(of: $1) }
     }
-    .onDisappear { player.pause() }
+    .onDisappear {
+      player.pause()
+      dismissWindow(id: WindowID.video)
+    }
     // The translator asks a window for a session when macOS has a language to download.
     .onAppear { translator.windows += 1 }
     .onDisappear { translator.windows -= 1 }
@@ -652,11 +656,18 @@ struct LibraryView: View {
           beingTranslated: entry != nil
             && translator.workingLanguage(of: entry?.id) == shownLanguage
             ? translator.atWork : [],
-          searched: entry == nil ? "" : query)
+          searched: entry == nil ? "" : query,
+          speakerColors: entry?.speakerColors ?? [:])
         if showsSpeakers, let onEdit, !transcript.speakers.isEmpty {
           Rectangle().fill(Theme.stroke).frame(width: 1)
           // A name being typed belongs to this transcript, not to the next one shown.
-          SpeakersPanel(transcript: transcript, onEdit: onEdit).id(files.selection)
+          SpeakersPanel(
+            transcript: transcript, colors: entry?.speakerColors ?? [:], onEdit: onEdit,
+            setColor: entry.map { entry in
+              { history.setSpeakerColor($1, of: $0, in: entry.id) }
+            }
+          )
+          .id(files.selection)
         }
       }
       if listens {

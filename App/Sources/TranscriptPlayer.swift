@@ -12,6 +12,8 @@ final class TranscriptPlayer {
   private(set) var isPlaying = false
   /// True when what is played is a video: its picture can be shown.
   private(set) var hasPicture = false
+  /// True while the picture is shown in a window of its own, out of the bar.
+  var isShownApart = false
   /// The width of the picture over its height.
   private(set) var pictureRatio: CGFloat = 16 / 9
   /// Seconds from the start of the recording.
@@ -116,6 +118,9 @@ final class TranscriptPlayer {
 /// The bar under a transcript that can be listened to: play, where it is, how fast, and the
 /// picture of a video.
 struct PlayerBar: View {
+  @Environment(\.openWindow) private var openWindow
+  @Environment(\.dismissWindow) private var dismissWindow
+  @State private var isOverPicture = false
   let player: TranscriptPlayer
 
   private static let rates: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 2]
@@ -169,14 +174,42 @@ struct PlayerBar: View {
       if player.hasPicture {
         // The video, small, at the end of the bar: it plays along.
         let height: CGFloat = 54
-        PlayerPicture(player: player.player)
+        Button {
+          if player.isShownApart {
+            dismissWindow(id: WindowID.video)
+          } else {
+            openWindow(id: WindowID.video)
+          }
+        } label: {
+          ZStack {
+            if player.isShownApart {
+              // The picture is in its window: only its place is left here.
+              Color.black
+              Image(systemName: "pip.exit")
+                .foregroundStyle(Theme.textSecondary)
+            } else {
+              PlayerPicture(player: player.player)
+              if isOverPicture {
+                Color.black.opacity(0.55)
+                Image(systemName: "pip.enter")
+                  .foregroundStyle(.white)
+              }
+            }
+          }
+          .font(.system(size: 17, weight: .medium))
           .frame(width: min(max(height * player.pictureRatio, 40), 120), height: height)
           .background(.black)
           .clipShape(RoundedRectangle(cornerRadius: 6))
           .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.stroke))
-          .onTapGesture { player.toggle() }
-          .help("The video of this transcript. Click to play or pause.")
-          .accessibilityLabel("Video")
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isOverPicture = $0 }
+        .help(
+          player.isShownApart
+            ? "Bring the video back here" : "Show the video larger, in a window of its own"
+        )
+        .accessibilityLabel(player.isShownApart ? "Bring the video back" : "Show the video larger")
       }
     }
     .padding(.horizontal, 20)
@@ -186,5 +219,29 @@ struct PlayerBar: View {
 
   private static func title(_ rate: Float) -> String {
     rate == rate.rounded() ? "\(Int(rate))×" : "\(rate.formatted())×"
+  }
+}
+
+/// The video of the transcript shown, in a window of its own that can be made as large as
+/// wanted: the bar under the transcript still plays it.
+struct TranscriptVideoView: View {
+  let player: TranscriptPlayer
+  @Environment(\.dismissWindow) private var dismissWindow
+
+  var body: some View {
+    PlayerPicture(player: player.player)
+      .frame(minWidth: 240, minHeight: 135)
+      .background(.black)
+      .contentShape(Rectangle())
+      .onTapGesture { player.toggle() }
+      .help("Click to play or pause")
+      .accessibilityLabel("Video")
+      .preferredColorScheme(.dark)
+      .onAppear { player.isShownApart = true }
+      .onDisappear { player.isShownApart = false }
+      // Another transcript is shown, without a video: nothing is left to show here.
+      .onChange(of: player.hasPicture, initial: true) {
+        if !player.hasPicture { dismissWindow(id: WindowID.video) }
+      }
   }
 }

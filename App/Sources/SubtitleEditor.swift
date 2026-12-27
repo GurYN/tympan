@@ -112,8 +112,9 @@ final class SubtitleEditor {
     var kept =
       history.subtitles(of: entry.id)
       ?? SubtitleDocument(transcript: entry.transcript, style: Self.lastStyle)
-    // The speakers may have been named since.
+    // The speakers are the ones of the transcript: their names and colors are kept with it.
     kept.speakerNames = entry.transcript.speakerNames
+    kept.speakerColors = entry.speakerColors
     document = kept
     renderer.update(document)
     // Just read: there is nothing to keep yet.
@@ -277,7 +278,35 @@ final class SubtitleEditor {
   }
 
   func name(of speaker: Int) -> String {
-    transcript.name(of: speaker)
+    document.speakerNames[speaker] ?? "Speaker \(speaker)"
+  }
+
+  /// Names a speaker, in the transcript as well; an empty name gives "Speaker 2" back.
+  func rename(_ speaker: Int, to name: String) {
+    guard var named = history.entry(id: entry)?.transcript else { return }
+    named.renameSpeaker(speaker, to: name)
+    history.update(id: entry, transcript: named)
+    readSpeakers()
+  }
+
+  /// Gives a speaker a color, in the transcript as well.
+  func setColor(_ color: SubtitleColor, of speaker: Int) {
+    document.speakerColors[speaker] = color
+    history.setSpeakerColor(color, of: speaker, in: entry)
+  }
+
+  /// Counts the changes of the history: the speakers may have been named or colored in the
+  /// main window.
+  var historyRevision: Int { history.revision }
+
+  /// Reads the names and the colors of the speakers again.
+  func readSpeakers() {
+    guard stage != .opening, let kept = history.entry(id: entry) else { return }
+    transcript = kept.transcript
+    var read = document
+    read.speakerNames = kept.transcript.speakerNames
+    read.speakerColors = kept.speakerColors
+    document = read
   }
 
   /// Says who talks in a subtitle; nil for nobody.
@@ -489,15 +518,10 @@ final class SubtitleEditor {
 
   /// Gives the subtitles the look Tympan starts with.
   func resetStyle() {
-    var reset = document
-    reset.style = SubtitleStyle()
-    reset.speakerColors = [:]
-    document = reset
+    document.style = SubtitleStyle()
   }
 
-  var hasStartingLook: Bool {
-    document.style == SubtitleStyle() && document.speakerColors.isEmpty
-  }
+  var hasStartingLook: Bool { document.style == SubtitleStyle() }
 
   /// The window closes: what was being typed is kept, the video and the export stop.
   func close() {

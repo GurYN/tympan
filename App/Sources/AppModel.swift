@@ -56,6 +56,8 @@ final class AppModel {
   /// The translation the main window shows of an entry whose subtitle editor is asked for:
   /// the editor opens in that language, and takes the request away.
   var subtitleLanguages: [Int64: String] = [:]
+  /// Plays the transcript shown in the main window; the window of its video shows it too.
+  let transcriptPlayer = TranscriptPlayer()
 
   /// While the first-run window shows its test field, dictated text goes there.
   var onboardingText = ""

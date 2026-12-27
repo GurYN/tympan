@@ -57,9 +57,9 @@ public struct SubtitleStyle: Codable, Sendable, Equatable {
     case color
   }
 
-  /// The colors of the speakers, in turn.
+  /// The colors of the speakers, in turn: the ones the transcript shows them in.
   public static let speakerColors = [
-    SubtitleColor(red: 0.74, green: 0.65, blue: 1),
+    SubtitleColor(red: 0.608, green: 0.482, blue: 1),
     SubtitleColor(red: 0.36, green: 0.82, blue: 0.76),
     SubtitleColor(red: 1, green: 0.69, blue: 0.36),
     SubtitleColor(red: 0.98, green: 0.52, blue: 0.72),
@@ -139,7 +139,8 @@ public struct SubtitleDocument: Codable, Sendable, Equatable {
   public var others: [String: [SubtitleCue]] = [:]
   /// The names given to the speakers, by number.
   public var speakerNames: [Int: String] = [:]
-  /// The colors chosen for speakers, by number; the others have the color of their turn.
+  /// The colors chosen for the speakers of the transcript, by number; the others have the
+  /// color of their turn.
   public var speakerColors: [Int: SubtitleColor] = [:]
 
   public init(cues: [SubtitleCue], style: SubtitleStyle = SubtitleStyle()) {

@@ -5,7 +5,11 @@ import TympanCore
 /// and merge two that are the same person.
 struct SpeakersPanel: View {
   let transcript: Transcript
+  /// The colors chosen for speakers; the others have the color of their turn.
+  var colors: [Int: SubtitleColor] = [:]
   let onEdit: (Transcript) -> Void
+  /// Gives a speaker another color; nil where colors are not kept.
+  var setColor: ((Int, SubtitleColor) -> Void)?
 
   static let width: CGFloat = 250
 
@@ -25,6 +29,8 @@ struct SpeakersPanel: View {
           ForEach(transcript.speakers, id: \.self) { speaker in
             SpeakerRow(
               speaker: speaker, name: transcript.speakerNames[speaker] ?? "",
+              color: Theme.speaker(speaker, chosen: colors),
+              setColor: setColor.map { set in { set(speaker, $0) } },
               seconds: time[speaker] ?? 0, share: (time[speaker] ?? 0) / total,
               others: transcript.speakers.filter { $0 != speaker }.map {
                 ($0, transcript.name(of: $0))
@@ -36,8 +42,8 @@ struct SpeakersPanel: View {
         .padding(.horizontal, 10)
       }
       Text(
-        "Type a name to use it everywhere. In the transcript, click a speaker to give the "
-          + "passage to someone else, or right-click any line."
+        "Type a name to use it everywhere, click a color to change it. In the transcript, "
+          + "click a speaker to give the passage to someone else, or right-click any line."
       )
       .font(.system(size: 11.5))
       .foregroundStyle(Theme.textTertiary)
@@ -60,6 +66,8 @@ struct SpeakersPanel: View {
 private struct SpeakerRow: View {
   let speaker: Int
   let name: String
+  let color: Color
+  let setColor: ((SubtitleColor) -> Void)?
   let seconds: Double
   let share: Double
   let others: [(number: Int, name: String)]
@@ -71,10 +79,8 @@ private struct SpeakerRow: View {
 
   var body: some View {
     HStack(alignment: .top, spacing: 10) {
-      Circle()
-        .fill(Theme.speaker(speaker))
-        .frame(width: 9, height: 9)
-        .padding(.top, 6)
+      SpeakerColorWell(color: color, name: shownName, set: setColor)
+        .padding(.top, 3)
       VStack(alignment: .leading, spacing: 3) {
         TextField(numbered, text: $typed)
           .textFieldStyle(.plain)
@@ -125,5 +131,35 @@ private struct SpeakerRow: View {
     let chosen = wanted == numbered ? "" : wanted
     if chosen != name { rename(chosen) }
     if chosen.isEmpty { typed = numbered }
+  }
+}
+
+/// The color of a speaker, as a dot: a click opens the colors of the system to choose
+/// another.
+struct SpeakerColorWell: View {
+  let color: Color
+  let name: String
+  /// Nil where the color cannot be changed: the dot only shows it.
+  let set: ((SubtitleColor) -> Void)?
+
+  var body: some View {
+    if let set {
+      ColorPicker(
+        "Color of \(name)",
+        selection: Binding(
+          get: { color },
+          set: { chosen in
+            guard let parts = NSColor(chosen).usingColorSpace(.sRGB) else { return }
+            set(
+              SubtitleColor(
+                red: parts.redComponent, green: parts.greenComponent, blue: parts.blueComponent))
+          }), supportsOpacity: false
+      )
+      .labelsHidden()
+      .controlSize(.mini)
+      .help("Change the color of \(name)")
+    } else {
+      Circle().fill(color).frame(width: 9, height: 9).padding(3)
+    }
   }
 }

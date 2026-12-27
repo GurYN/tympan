@@ -217,6 +217,13 @@ final class HistoryCenter {
     run { try $0.deleteTranslation(id: id, language: language) }
   }
 
+  /// Gives a speaker of an entry a color, in the transcript and in the subtitles alike.
+  func setSpeakerColor(_ color: SubtitleColor, of speaker: Int, in id: Int64) {
+    guard var colors = entry(id: id)?.speakerColors, colors[speaker] != color else { return }
+    colors[speaker] = color
+    run { try $0.setSpeakerColors(id: id, to: colors) }
+  }
+
   func rename(id: Int64, to name: String) {
     run { try $0.rename(id: id, to: name) }
   }

@@ -36,6 +36,8 @@ struct SubtitleEditorView: View {
       guard let language = model.subtitleLanguages.removeValue(forKey: entry) else { return }
       editor?.show(language)
     }
+    // The speakers were named or colored in the main window.
+    .onChange(of: model.history.revision) { editor?.readSpeakers() }
     .onDisappear { editor?.close() }
   }
 
@@ -90,11 +92,9 @@ struct SubtitleEditorView: View {
     return SubtitleStylePanel(
       style: Bindable(editor).document.style, speakers: editor.speakers,
       name: { editor.name(of: $0) },
-      speakerColor: { speaker in
-        Binding<SubtitleColor>(
-          get: { editor.document.color(of: speaker) },
-          set: { editor.document.speakerColors[speaker] = $0 })
-      },
+      color: { Color(editor.document.color(of: $0)) },
+      setColor: { editor.setColor($1, of: $0) },
+      rename: { editor.rename($0, to: $1) },
       reset: reset)
   }
 
@@ -477,8 +477,9 @@ private struct SubtitleStylePanel: View {
   /// The speakers of the transcript; empty when they were not told apart.
   let speakers: [Int]
   let name: (Int) -> String
-  /// The color of a speaker, to show it and to choose another.
-  let speakerColor: (Int) -> Binding<SubtitleColor>
+  let color: (Int) -> Color
+  let setColor: (Int, SubtitleColor) -> Void
+  let rename: (Int, String) -> Void
   /// Brings the starting look back; nil when the subtitles have it.
   let reset: (() -> Void)?
 
@@ -551,21 +552,11 @@ private struct SubtitleStylePanel: View {
             .pickerStyle(.segmented)
             .controlSize(.small)
             .help("Write who talks before what they say, or give each speaker a color")
-            if style.speakers == .color {
-              ForEach(speakers, id: \.self) { speaker in
-                HStack(spacing: 8) {
-                  ColorPicker(
-                    "Color of \(name(speaker))", selection: color(speakerColor(speaker)),
-                    supportsOpacity: false
-                  )
-                  .labelsHidden()
-                  Text(name(speaker))
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.textSecondary)
-                    .lineLimit(1)
-                  Spacer()
-                }
-              }
+            // Their colors and names, as in the transcript: changed here, changed there.
+            ForEach(speakers, id: \.self) { speaker in
+              SubtitleSpeakerRow(
+                speaker: speaker, name: name(speaker), color: color(speaker),
+                setColor: { setColor(speaker, $0) }, rename: { rename(speaker, $0) })
             }
           }
         }
@@ -633,5 +624,48 @@ private struct SubtitleStylePanel: View {
         value.wrappedValue = SubtitleColor(
           red: parts.redComponent, green: parts.greenComponent, blue: parts.blueComponent)
       })
+  }
+}
+
+/// One speaker in the look of the subtitles: a color to choose and a name to type.
+private struct SubtitleSpeakerRow: View {
+  let speaker: Int
+  let name: String
+  let color: Color
+  let setColor: (SubtitleColor) -> Void
+  let rename: (String) -> Void
+
+  @State private var typed = ""
+  @FocusState private var isFocused: Bool
+
+  var body: some View {
+    HStack(spacing: 8) {
+      SpeakerColorWell(color: color, name: name, set: setColor)
+      TextField(numbered, text: $typed)
+        .textFieldStyle(.plain)
+        .font(.system(size: 12.5, weight: .medium))
+        .foregroundStyle(Theme.text)
+        .focused($isFocused)
+        .onSubmit { commit() }
+        .help("Type a name to use it in the subtitles and in the transcript")
+    }
+    .padding(.horizontal, 8)
+    .padding(.vertical, 5)
+    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 7))
+    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.stroke))
+    .onAppear { typed = name }
+    .onChange(of: name) { typed = name }
+    // Leaving the field keeps what was typed.
+    .onChange(of: isFocused) { if !isFocused { commit() } }
+  }
+
+  private var numbered: String { "Speaker \(speaker)" }
+
+  /// "Speaker 2" left as it is, or put back, is no name.
+  private func commit() {
+    let wanted = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+    let chosen = wanted == numbered ? "" : wanted
+    if chosen != (name == numbered ? "" : name) { rename(chosen) }
+    if chosen.isEmpty { typed = numbered }
   }
 }

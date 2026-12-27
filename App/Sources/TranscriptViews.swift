@@ -187,6 +187,8 @@ struct SegmentList: View {
   /// What the history is searched for: lit where the transcript or its translation says it,
   /// and the first place is brought into view.
   var searched = ""
+  /// The colors chosen for speakers; the others have the color of their turn.
+  var speakerColors: [Int: SubtitleColor] = [:]
   @State private var picking: TermPick?
   @State private var segments: [Segment] = []
   @State private var sentences: [Sentence] = []
@@ -261,6 +263,7 @@ struct SegmentList: View {
             // Named where the speaker changes.
             speaker: index > 0 && segments[index - 1].speaker == speaker ? nil : speaker,
             speakerName: speaker.map(transcript.name) ?? "",
+            speakerColor: speaker.map { Theme.speaker($0, chosen: speakerColors) } ?? Theme.text,
             isCopied: copied == index,
             copy: {
               Clipboard.copy(segments[index].text)
@@ -386,6 +389,7 @@ private struct SegmentRow<Choices: View>: View {
   /// Set where the speaker's name is shown.
   let speaker: Int?
   let speakerName: String
+  let speakerColor: Color
   let isCopied: Bool
   let copy: () -> Void
   /// Opens the glossary on the words of this segment; nil where there is no glossary.
@@ -400,10 +404,10 @@ private struct SegmentRow<Choices: View>: View {
           speakerChoices()
         } label: {
           HStack(spacing: 6) {
-            Circle().fill(Theme.speaker(speaker)).frame(width: 7, height: 7)
+            Circle().fill(speakerColor).frame(width: 7, height: 7)
             Text(speakerName).font(.system(size: 11.5, weight: .semibold))
           }
-          .foregroundStyle(Theme.speaker(speaker))
+          .foregroundStyle(speakerColor)
         }
         // A plain button keeps the label's own colour, which a borderless menu tints.
         .menuStyle(.button)
