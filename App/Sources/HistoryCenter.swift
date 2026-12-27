@@ -52,12 +52,16 @@ final class HistoryCenter {
 
   /// Keeps a transcription, unless the history is off. Returns its identifier.
   @discardableResult
-  func record(source: HistorySource, name: String = "", duration: Double, transcript: Transcript)
-    -> Int64?
-  {
+  /// `file` is the file that was transcribed: its location is kept, to open its video again.
+  func record(
+    source: HistorySource, name: String = "", duration: Double, transcript: Transcript,
+    file: URL? = nil
+  ) -> Int64? {
     guard settings.historyRetention != .none, !transcript.text.isEmpty else { return nil }
     let id = run {
-      try $0.add(source: source, sourceName: name, duration: duration, transcript: transcript)
+      try $0.add(
+        source: source, sourceName: name, duration: duration, transcript: transcript,
+        sourceFile: file.flatMap(Self.bookmark))
     }
     applyRetention()
     return id
@@ -70,6 +74,46 @@ final class HistoryCenter {
     if let removed = run({ try $0.purge(olderThan: limit) }), removed > 0 {
       log.info("History: \(removed) entries past the retention removed")
       removeOrphanAudio()
+    }
+  }
+
+  // MARK: Transcribed files and their subtitles
+
+  /// A bookmark still finds a file that was moved or renamed, which a path does not.
+  private static func bookmark(of url: URL) -> Data? {
+    try? url.bookmarkData()
+  }
+
+  /// Where the file of an entry is now; nil when Tympan was never told, or the file is gone.
+  func sourceFile(of entry: HistoryEntry) -> URL? {
+    guard let bookmark = entry.sourceFile else { return nil }
+    var isStale = false
+    guard
+      let url = try? URL(
+        resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting],
+        bookmarkDataIsStale: &isStale),
+      FileManager.default.fileExists(atPath: url.path)
+    else { return nil }
+    // The file moved: the bookmark is made again from where it is now.
+    if isStale { setSourceFile(url, of: entry.id) }
+    return url
+  }
+
+  func setSourceFile(_ url: URL, of id: Int64) {
+    run { try $0.setSourceFile(id: id, to: Self.bookmark(of: url)) }
+  }
+
+  func subtitles(of id: Int64) -> SubtitleDocument? {
+    (try? store?.subtitles(id: id)) ?? nil
+  }
+
+  /// Keeps the subtitles of an entry. The windows are not told: none of them shows subtitles
+  /// but the editor that keeps them.
+  func saveSubtitles(_ document: SubtitleDocument, of id: Int64) {
+    do {
+      try store?.saveSubtitles(id: id, document)
+    } catch {
+      log.error("Subtitles not kept: \(String(describing: error), privacy: .public)")
     }
   }
 

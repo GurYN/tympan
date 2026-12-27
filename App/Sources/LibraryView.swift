@@ -11,6 +11,7 @@ import TympanHistory
 struct LibraryView: View {
   let model: AppModel
 
+  @Environment(\.openWindow) private var openWindow
   @State private var query = ""
   @State private var summaries: [HistorySummary] = []
   @State private var entry: HistoryEntry?
@@ -80,8 +81,8 @@ struct LibraryView: View {
     .background(ThemedWindow())
     .windowVisibility($isOnScreen)
     .preferredColorScheme(.dark)
-    // Wide enough for every button above a transcript, Speakers included.
-    .frame(minWidth: 860, minHeight: 500)
+    // Wide enough for every button above a transcript, Subtitles and Speakers included.
+    .frame(minWidth: 960, minHeight: 500)
     .overlay {
       if isDropTargeted {
         RoundedRectangle(cornerRadius: 12)
@@ -396,6 +397,19 @@ struct LibraryView: View {
           history.deleteTranslation(id: entry.id, language: shownLanguage)
           self.shownLanguage = nil
         })
+
+      // Only a transcribed file can have a video.
+      if let entry, entry.source == .file, !entry.transcript.words.isEmpty {
+        Button {
+          openWindow(id: WindowID.subtitles, value: entry.id)
+          WindowPresenter.bringForward()
+        } label: {
+          Label("Subtitles", systemImage: "captions.bubble")
+            .fixedSize()
+        }
+        .buttonStyle(TileButtonStyle())
+        .help("Put subtitles on the video and export it")
+      }
 
       if let entry, !entry.transcript.speakers.isEmpty {
         Button {

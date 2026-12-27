@@ -169,7 +169,8 @@ final class FileTranscriptionCenter {
         try Task.checkCancellation()
       }
       let entry = history.record(
-        source: .file, name: url.lastPathComponent, duration: duration, transcript: transcript)
+        source: .file, name: url.lastPathComponent, duration: duration, transcript: transcript,
+        file: url)
       if let samples, let entry { await history.keepAudio(samples, for: entry) }
       if let entry {
         // The file leaves the queue: from now on it is a history entry.

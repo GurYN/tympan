@@ -1,0 +1,442 @@
+import AVFoundation
+import AppKit
+import SwiftUI
+import TympanCore
+
+/// The subtitle editor: the subtitles on the left, the video in the middle, their look on the
+/// right.
+struct SubtitleEditorView: View {
+  let model: AppModel
+  let entry: Int64
+  @State private var editor: SubtitleEditor?
+
+  var body: some View {
+    Group {
+      if let editor {
+        content(editor)
+      } else {
+        Color.clear
+      }
+    }
+    .frame(minWidth: 980, minHeight: 560)
+    .ignoresSafeArea()
+    .foregroundStyle(Theme.text)
+    .tint(Theme.accent)
+    .background(Theme.background.ignoresSafeArea())
+    .background(ThemedWindow())
+    .preferredColorScheme(.dark)
+    .task {
+      guard editor == nil else { return }
+      let opened = SubtitleEditor(entry: entry, history: model.history)
+      editor = opened
+      await opened.open()
+    }
+    .onDisappear { editor?.close() }
+  }
+
+  private func content(_ editor: SubtitleEditor) -> some View {
+    VStack(spacing: 0) {
+      bar(editor)
+      Rectangle().fill(Theme.stroke).frame(height: 1)
+      switch editor.stage {
+      case .opening:
+        ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+      case .needsVideo(let reason):
+        VStack(spacing: 4) {
+          EmptyState(symbol: "film", title: "No video to show", message: reason)
+            .frame(maxHeight: 190)
+          Button("Choose the Video…") { Task { await editor.chooseVideo() } }
+            .buttonStyle(PrimaryButtonStyle())
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      case .ready:
+        HStack(spacing: 0) {
+          SubtitleCueList(editor: editor)
+            .frame(width: 300)
+            .background(Theme.sidebar)
+          Rectangle().fill(Theme.stroke).frame(width: 1)
+          VStack(spacing: 0) {
+            SubtitleStage(editor: editor)
+            Rectangle().fill(Theme.stroke).frame(height: 1)
+            SubtitleTransport(editor: editor)
+          }
+          Rectangle().fill(Theme.stroke).frame(width: 1)
+          SubtitleStylePanel(style: Bindable(editor).document.style, reset: editor.resetStyle)
+            .frame(width: 270)
+            .background(Theme.sidebar)
+        }
+      }
+    }
+  }
+
+  /// The title, and the export: its button, how far it is, how it ended.
+  private func bar(_ editor: SubtitleEditor) -> some View {
+    HStack(spacing: 10) {
+      Text(editor.title)
+        .font(.system(size: 13, weight: .semibold))
+        .lineLimit(1)
+        .truncationMode(.middle)
+      Chip(text: "Subtitles", symbol: "captions.bubble", tint: Theme.accent)
+      Spacer()
+      switch editor.export {
+      case .running(let done):
+        GradientProgress(fraction: done).frame(width: 160)
+        Text("\(Int((done * 100).rounded())) %")
+          .font(.system(size: 12).monospacedDigit())
+          .foregroundStyle(Theme.textSecondary)
+          .frame(width: 40, alignment: .trailing)
+        Button("Cancel") { editor.cancelExport() }
+          .buttonStyle(TileButtonStyle())
+      case .done(let url):
+        Label("Exported", systemImage: "checkmark.circle.fill")
+          .font(.system(size: 12.5, weight: .medium))
+          .foregroundStyle(Theme.accent)
+        Button("Show in Finder") {
+          NSWorkspace.shared.activateFileViewerSelecting([url])
+          editor.dismissExport()
+        }
+        .buttonStyle(TileButtonStyle())
+        exportButton(editor)
+      case .failed(let reason):
+        Label(reason, systemImage: "exclamationmark.triangle.fill")
+          .font(.system(size: 12.5, weight: .medium))
+          .foregroundStyle(Theme.danger)
+          .lineLimit(2)
+          .help(reason)
+        exportButton(editor)
+      case nil:
+        exportButton(editor)
+      }
+    }
+    // The buttons of the window are at the left of the title.
+    .padding(.leading, 84)
+    .padding(.trailing, 16)
+    .frame(height: 52)
+  }
+
+  private func exportButton(_ editor: SubtitleEditor) -> some View {
+    Button {
+      editor.exportVideo()
+    } label: {
+      Label("Export Video…", systemImage: "square.and.arrow.up")
+    }
+    .buttonStyle(PrimaryButtonStyle())
+    .disabled(editor.stage != .ready || editor.document.cues.isEmpty)
+    .help("Write the video with its subtitles in the picture")
+  }
+}
+
+// MARK: The video
+
+/// The video with its subtitles; the subtitle on screen is moved with the pointer.
+private struct SubtitleStage: View {
+  let editor: SubtitleEditor
+  /// Where the subtitles were when the pointer took them, and how large they are.
+  @State private var taken: (x: Double, y: Double, size: CGSize)?
+
+  var body: some View {
+    GeometryReader { geometry in
+      let picture = AVMakeRect(
+        aspectRatio: editor.pictureSize, insideRect: CGRect(origin: .zero, size: geometry.size))
+      ZStack {
+        Color.black
+        PlayerPicture(player: editor.player)
+      }
+      .contentShape(Rectangle())
+      .gesture(
+        DragGesture(minimumDistance: 2)
+          .onChanged { drag in move(drag, in: picture) }
+          .onEnded { _ in taken = nil }
+      )
+      .onTapGesture { editor.toggle() }
+    }
+    .help("Drag the subtitle to move it. Click to play or pause.")
+  }
+
+  private func move(_ drag: DragGesture.Value, in picture: CGRect) {
+    if taken == nil, let size = editor.movable {
+      taken = (editor.document.style.x, editor.document.style.y, size)
+    }
+    guard let taken, picture.width > 0 else { return }
+    // The pointer moves in the window, the subtitle in the picture, which is larger or
+    // smaller; and a position goes from 0 to 1 over the room the subtitle has left.
+    let scale = editor.pictureSize.width / picture.width
+    let room = CGSize(
+      width: editor.pictureSize.width - taken.size.width,
+      height: editor.pictureSize.height - taken.size.height)
+    var style = editor.document.style
+    if room.width > 1 {
+      style.x = min(max(taken.x + drag.translation.width * scale / room.width, 0), 1)
+    }
+    if room.height > 1 {
+      style.y = min(max(taken.y + drag.translation.height * scale / room.height, 0), 1)
+    }
+    editor.document.style = style
+  }
+}
+
+/// The picture of a player, without the controls of the system.
+private struct PlayerPicture: NSViewRepresentable {
+  let player: AVPlayer
+
+  final class Picture: NSView {
+    let pictureLayer = AVPlayerLayer()
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      pictureLayer.videoGravity = .resizeAspect
+      layer?.addSublayer(pictureLayer)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layout() {
+      super.layout()
+      // Without the animation a layer gives its changes of size.
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      pictureLayer.frame = bounds
+      CATransaction.commit()
+    }
+  }
+
+  func makeNSView(context: Context) -> Picture {
+    let view = Picture()
+    view.pictureLayer.player = player
+    return view
+  }
+
+  func updateNSView(_ view: Picture, context: Context) {
+    if view.pictureLayer.player !== player { view.pictureLayer.player = player }
+  }
+}
+
+/// Play, and where the video is.
+private struct SubtitleTransport: View {
+  let editor: SubtitleEditor
+
+  var body: some View {
+    HStack(spacing: 12) {
+      Button {
+        editor.toggle()
+      } label: {
+        Image(systemName: editor.isPlaying ? "pause.fill" : "play.fill")
+          .font(.system(size: 13, weight: .bold))
+          .foregroundStyle(.white)
+          .frame(width: 32, height: 32)
+          .background(Theme.gradient, in: Circle())
+      }
+      .buttonStyle(.plain)
+      .help(editor.isPlaying ? "Pause" : "Play the video")
+
+      Text(Formatting.clock(editor.time))
+        .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+        .foregroundStyle(Theme.textSecondary)
+        .frame(width: 44, alignment: .trailing)
+      Slider(
+        value: Binding(get: { editor.time }, set: { editor.seek(to: $0) }),
+        in: 0...max(editor.duration, 0.1)
+      )
+      .controlSize(.small)
+      .tint(Theme.accent)
+      Text(Formatting.clock(editor.duration))
+        .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+        .foregroundStyle(Theme.textTertiary)
+        .frame(width: 44, alignment: .leading)
+    }
+    .padding(.horizontal, 16)
+    .frame(height: 52)
+  }
+}
+
+// MARK: The subtitles
+
+/// Every subtitle with its time; the one on screen is lit and kept in view.
+private struct SubtitleCueList: View {
+  let editor: SubtitleEditor
+
+  var body: some View {
+    let shown = editor.shown?.id
+    ScrollViewReader { proxy in
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 2) {
+          ForEach(Bindable(editor).document.cues) { $cue in
+            SubtitleCueRow(cue: $cue, isShown: cue.id == shown) { editor.seek(to: cue.start) }
+              .id(cue.id)
+          }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 12)
+      }
+      .onChange(of: shown) {
+        guard let shown, editor.isPlaying else { return }
+        withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(shown, anchor: .center) }
+      }
+    }
+  }
+}
+
+private struct SubtitleCueRow: View {
+  @Binding var cue: SubtitleCue
+  let isShown: Bool
+  let show: () -> Void
+  @State private var isHovered = false
+
+  var body: some View {
+    HStack(alignment: .firstTextBaseline, spacing: 10) {
+      Button(action: show) {
+        Text(Formatting.clock(cue.start))
+          .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+          .foregroundStyle(isShown ? Theme.accent : Theme.textTertiary)
+          .frame(width: 40, alignment: .trailing)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .help("Show the video at this subtitle")
+      TextField("Nothing shown", text: $cue.text, axis: .vertical)
+        .textFieldStyle(.plain)
+        .font(.system(size: 13))
+        .lineSpacing(3)
+    }
+    .padding(.horizontal, 8)
+    .padding(.vertical, 7)
+    .background(
+      isShown ? Theme.accent.opacity(0.16) : isHovered ? Color.white.opacity(0.05) : .clear,
+      in: RoundedRectangle(cornerRadius: 8)
+    )
+    .onHover { isHovered = $0 }
+  }
+}
+
+// MARK: The look
+
+/// The settings of the subtitles' look.
+private struct SubtitleStylePanel: View {
+  @Binding var style: SubtitleStyle
+  let reset: () -> Void
+
+  private static let families = NSFontManager.shared.availableFontFamilies
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 18) {
+        section("Text") {
+          row("Font") {
+            Picker("Font", selection: $style.fontFamily) {
+              Text("System").tag("")
+              Divider()
+              ForEach(Self.families, id: \.self) { Text($0).tag($0) }
+            }
+            .labelsHidden()
+            .controlSize(.small)
+          }
+          slider("Size", $style.fontSize, in: 0.02...0.14)
+          row("Color") {
+            ColorPicker("Text color", selection: color($style.textColor), supportsOpacity: false)
+              .labelsHidden()
+            Spacer()
+            Toggle("Bold", isOn: $style.isBold).toggleStyle(.checkbox).controlSize(.small)
+          }
+          slider("Outline", $style.outline, in: 0...0.008)
+          row("Shadow") {
+            Toggle("Shadow", isOn: $style.hasShadow)
+              .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+            Spacer()
+          }
+          slider("Line width", $style.maxWidth, in: 0.3...1)
+        }
+        section("Background") {
+          Picker("Background", selection: $style.background) {
+            Text("None").tag(SubtitleStyle.Background.none)
+            Text("Box").tag(SubtitleStyle.Background.box)
+            Text("Band").tag(SubtitleStyle.Background.band)
+          }
+          .labelsHidden()
+          .pickerStyle(.segmented)
+          .controlSize(.small)
+          Group {
+            row("Color") {
+              ColorPicker(
+                "Background color", selection: color($style.backgroundColor),
+                supportsOpacity: false
+              )
+              .labelsHidden()
+              Spacer()
+            }
+            slider("Opacity", $style.backgroundOpacity, in: 0...1)
+            slider("Blur", $style.backgroundBlur, in: 0...1)
+            if style.background == .box {
+              slider("Corners", $style.cornerRadius, in: 0...1)
+            }
+            slider("Padding", $style.padding, in: 0...0.06)
+          }
+          .disabled(style.background == .none)
+          .opacity(style.background == .none ? 0.4 : 1)
+        }
+        section("Position") {
+          HStack(spacing: 6) {
+            Button("Top") { (style.x, style.y) = (0.5, 0.08) }
+            Button("Middle") { (style.x, style.y) = (0.5, 0.5) }
+            Button("Bottom") { (style.x, style.y) = (0.5, 0.92) }
+          }
+          .buttonStyle(TileButtonStyle())
+          slider("Across", $style.x, in: 0...1)
+          slider("Down", $style.y, in: 0...1)
+        }
+        Button("Reset the Look", action: reset)
+          .buttonStyle(TileButtonStyle())
+          .disabled(style == SubtitleStyle())
+          .help("Bring back the look subtitles start with")
+      }
+      .padding(16)
+    }
+  }
+
+  private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+    VStack(alignment: .leading, spacing: 9) {
+      Text(title.uppercased())
+        .font(.system(size: 10.5, weight: .semibold))
+        .kerning(0.6)
+        .foregroundStyle(Theme.textTertiary)
+      content()
+    }
+  }
+
+  private func row(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+    HStack(spacing: 8) {
+      Text(title)
+        .font(.system(size: 12))
+        .foregroundStyle(Theme.textSecondary)
+        .frame(width: 68, alignment: .leading)
+      content()
+    }
+  }
+
+  private func slider(_ title: String, _ value: Binding<Double>, in range: ClosedRange<Double>)
+    -> some View
+  {
+    row(title) {
+      // The title is shown beside it; this one is for VoiceOver.
+      Slider(value: value, in: range) { Text(title) }
+        .labelsHidden()
+        .controlSize(.small)
+        .tint(Theme.accent)
+    }
+  }
+
+  /// A color of the subtitles as the color picker wants it.
+  private func color(_ value: Binding<SubtitleColor>) -> Binding<Color> {
+    Binding(
+      get: {
+        Color(
+          .sRGB, red: value.wrappedValue.red, green: value.wrappedValue.green,
+          blue: value.wrappedValue.blue)
+      },
+      set: { chosen in
+        guard let parts = NSColor(chosen).usingColorSpace(.sRGB) else { return }
+        value.wrappedValue = SubtitleColor(
+          red: parts.redComponent, green: parts.greenComponent, blue: parts.blueComponent)
+      })
+  }
+}

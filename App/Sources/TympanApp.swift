@@ -51,6 +51,20 @@ struct TympanApp: App {
     // Opening a file with Tympan must not open this window: the app delegate handles it.
     .handlesExternalEvents(matching: [])
 
+    // One window a transcript: the subtitles of two videos can be worked on side by side.
+    WindowGroup("Subtitles", id: WindowID.subtitles, for: Int64.self) { $entry in
+      if let entry {
+        SubtitleEditorView(model: model, entry: entry)
+          .presentedInFront()
+      }
+    }
+    .windowStyle(.hiddenTitleBar)
+    .defaultSize(width: 1180, height: 720)
+    .defaultLaunchBehavior(.suppressed)
+    .restorationBehavior(.disabled)
+    // Opening a file with Tympan must not open this window: the app delegate handles it.
+    .handlesExternalEvents(matching: [])
+
     Window("About Tympan", id: WindowID.about) {
       AboutView()
         .presentedInFront()
@@ -96,6 +110,8 @@ enum WindowID {
   static let capture = "capture"
   /// The main window: file queue and history.
   static let library = "library"
+  /// The subtitle editor of a history entry.
+  static let subtitles = "subtitles"
 }
 
 /// The menu bar icon: one symbol per state (F4.3).

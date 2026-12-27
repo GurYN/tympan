@@ -31,4 +31,6 @@ targets:
         product: TympanHistory
       - package: Tympan
         product: TympanDiarization
+      - package: Tympan
+        product: TympanSubtitles
       - package: KeyboardShortcuts
