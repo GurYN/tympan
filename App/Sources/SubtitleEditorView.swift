@@ -4,7 +4,7 @@ import SwiftUI
 import TympanCore
 
 /// The subtitle editor: the subtitles on the left, the video in the middle, their look on the
-/// right.
+/// right, and the timeline under them.
 struct SubtitleEditorView: View {
   let model: AppModel
   let entry: Int64
@@ -18,7 +18,7 @@ struct SubtitleEditorView: View {
         Color.clear
       }
     }
-    .frame(minWidth: 980, minHeight: 560)
+    .frame(minWidth: 980, minHeight: 640)
     .ignoresSafeArea()
     .foregroundStyle(Theme.text)
     .tint(Theme.accent)
@@ -50,23 +50,55 @@ struct SubtitleEditorView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       case .ready:
-        HStack(spacing: 0) {
-          SubtitleCueList(editor: editor)
-            .frame(width: 300)
-            .background(Theme.sidebar)
-          Rectangle().fill(Theme.stroke).frame(width: 1)
-          VStack(spacing: 0) {
-            SubtitleStage(editor: editor)
-            Rectangle().fill(Theme.stroke).frame(height: 1)
-            SubtitleTransport(editor: editor)
-          }
-          Rectangle().fill(Theme.stroke).frame(width: 1)
-          SubtitleStylePanel(style: Bindable(editor).document.style, reset: editor.resetStyle)
-            .frame(width: 270)
-            .background(Theme.sidebar)
+        VStack(spacing: 0) {
+          panes(editor)
+          Rectangle().fill(Theme.stroke).frame(height: 1)
+          SubtitleTimeline(editor: editor)
+            .frame(height: 176)
         }
+        .background(
+          EventCatcher(mask: .keyDown) { event, view in press(event, in: view, editor) })
       }
     }
+  }
+
+  private func panes(_ editor: SubtitleEditor) -> some View {
+    HStack(spacing: 0) {
+      SubtitleCueList(editor: editor)
+        .frame(width: 300)
+        .background(Theme.sidebar)
+      Rectangle().fill(Theme.stroke).frame(width: 1)
+      VStack(spacing: 0) {
+        SubtitleStage(editor: editor)
+        Rectangle().fill(Theme.stroke).frame(height: 1)
+        SubtitleTransport(editor: editor)
+      }
+      Rectangle().fill(Theme.stroke).frame(width: 1)
+      SubtitleStylePanel(style: Bindable(editor).document.style, reset: editor.resetStyle)
+        .frame(width: 270)
+        .background(Theme.sidebar)
+    }
+  }
+
+  /// The keys of the editor, when no text is being typed: the space bar plays and pauses,
+  /// the arrows go a picture back or forward (a second with Shift), Delete removes the
+  /// subtitle taken.
+  private func press(_ event: NSEvent, in view: NSView, _ editor: SubtitleEditor) -> Bool {
+    let modifiers = event.modifierFlags.intersection([.command, .option, .control])
+    guard modifiers.isEmpty, !(view.window?.firstResponder is NSText),
+      view.window?.attachedSheet == nil
+    else { return false }
+    let step = event.modifierFlags.contains(.shift) ? 1 : 1.0 / 30
+    switch event.keyCode {
+    case 49: editor.toggle()
+    case 123: editor.step(by: -step)
+    case 124: editor.step(by: step)
+    case 51, 117:
+      guard editor.selection != nil else { return false }
+      editor.remove()
+    default: return false
+    }
+    return true
   }
 
   /// The title, and the export: its button, how far it is, how it ended.
@@ -148,7 +180,10 @@ private struct SubtitleStage: View {
           .onChanged { drag in move(drag, in: picture) }
           .onEnded { _ in taken = nil }
       )
-      .onTapGesture { editor.toggle() }
+      .onTapGesture {
+        editor.leaveText()
+        editor.toggle()
+      }
     }
     .help("Drag the subtitle to move it. Click to play or pause.")
   }
@@ -261,9 +296,16 @@ private struct SubtitleCueList: View {
     ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 2) {
-          ForEach(Bindable(editor).document.cues) { $cue in
-            SubtitleCueRow(cue: $cue, isShown: cue.id == shown) { editor.seek(to: cue.start) }
-              .id(cue.id)
+          ForEach(editor.document.cues) { cue in
+            SubtitleCueRow(
+              cue: cue,
+              text: Binding(get: { cue.text }, set: { editor.setText($0, of: cue.id) }),
+              isShown: cue.id == shown, isSelected: cue.id == editor.selection
+            ) {
+              editor.selection = cue.id
+              editor.seek(to: cue.start)
+            }
+            .id(cue.id)
           }
         }
         .padding(.horizontal, 10)
@@ -273,13 +315,20 @@ private struct SubtitleCueList: View {
         guard let shown, editor.isPlaying else { return }
         withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(shown, anchor: .center) }
       }
+      // Taken in the timeline: shown in the list.
+      .onChange(of: editor.selection) {
+        guard let taken = editor.selection else { return }
+        withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(taken) }
+      }
     }
   }
 }
 
 private struct SubtitleCueRow: View {
-  @Binding var cue: SubtitleCue
+  let cue: SubtitleCue
+  @Binding var text: String
   let isShown: Bool
+  let isSelected: Bool
   let show: () -> Void
   @State private var isHovered = false
 
@@ -294,7 +343,7 @@ private struct SubtitleCueRow: View {
       }
       .buttonStyle(.plain)
       .help("Show the video at this subtitle")
-      TextField("Nothing shown", text: $cue.text, axis: .vertical)
+      TextField("Nothing shown", text: $text, axis: .vertical)
         .textFieldStyle(.plain)
         .font(.system(size: 13))
         .lineSpacing(3)
@@ -304,6 +353,9 @@ private struct SubtitleCueRow: View {
     .background(
       isShown ? Theme.accent.opacity(0.16) : isHovered ? Color.white.opacity(0.05) : .clear,
       in: RoundedRectangle(cornerRadius: 8)
+    )
+    .overlay(
+      RoundedRectangle(cornerRadius: 8).strokeBorder(isSelected ? Theme.accent : .clear)
     )
     .onHover { isHovered = $0 }
   }

@@ -2,6 +2,7 @@ import AVFoundation
 import AppKit
 import OSLog
 import Observation
+import TympanAudio
 import TympanCore
 import TympanHistory
 import TympanSubtitles
@@ -41,6 +42,18 @@ final class SubtitleEditor {
     }
   }
 
+  /// The subtitle taken in the timeline or in the list.
+  var selection: SubtitleCue.ID?
+  /// The subtitles as they were before each change, to take the change back; and the ones
+  /// taken back, to make them again.
+  private(set) var undone: [[SubtitleCue]] = []
+  private(set) var redone: [[SubtitleCue]] = []
+  /// How loud the video is, `peakRate` values a second, from 0 to 1. Empty until it is read.
+  private(set) var peaks: [Float] = []
+  nonisolated static let peakRate = 50.0
+  /// Where the words start and end, in order: the ends of a subtitle are drawn to them.
+  private(set) var wordTimes: [Double] = []
+
   private(set) var isPlaying = false
   /// Seconds from the start of the video.
   private(set) var time: Double = 0
@@ -56,6 +69,13 @@ final class SubtitleEditor {
   @ObservationIgnored private var ending: NSObjectProtocol?
   @ObservationIgnored private var keeping: Task<Void, Never>?
   @ObservationIgnored private var exporting: Task<Void, Never>?
+  @ObservationIgnored private var listening: Task<Void, Never>?
+  @ObservationIgnored private var words: [Word] = []
+  /// The time the video is asked to show while it is still going to another.
+  @ObservationIgnored private var wanted: Double?
+  @ObservationIgnored private var isSeeking = false
+  /// The subtitle whose text is being typed, and when it last was: one change to take back.
+  @ObservationIgnored private var typing: (id: SubtitleCue.ID, at: ContinuousClock.Instant)?
   @ObservationIgnored private let log = Logger(
     subsystem: "com.vincidev.tympan", category: "subtitles")
 
@@ -74,6 +94,8 @@ final class SubtitleEditor {
       return
     }
     title = LibraryView.title(source: entry.source, name: entry.sourceName)
+    words = entry.transcript.words
+    wordTimes = Set(words.flatMap { [$0.start, $0.end] }).sorted()
     document =
       history.subtitles(of: entry.id)
       ?? SubtitleDocument(transcript: entry.transcript, style: Self.lastStyle)
@@ -117,6 +139,7 @@ final class SubtitleEditor {
       item.videoComposition = composition
       player.replaceCurrentItem(with: item)
       self.asset = asset
+      listen(to: url)
       watch(item)
       stage = .ready
     } catch SubtitleExportError.noPicture {
@@ -162,9 +185,33 @@ final class SubtitleEditor {
 
   func seek(to seconds: Double) {
     time = min(max(0, seconds), duration)
+    wanted = time
+    chase()
+  }
+
+  /// Shows the picture asked for last. Under a pointer that drags, times are asked faster
+  /// than pictures are found: the ones in between are left out.
+  private func chase() {
+    guard !isSeeking, let target = wanted else { return }
+    wanted = nil
+    isSeeking = true
     player.seek(
-      to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero,
-      toleranceAfter: .zero)
+      to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero,
+      toleranceAfter: .zero
+    ) { [weak self] _ in
+      Task { @MainActor in
+        self?.isSeeking = false
+        self?.chase()
+      }
+    }
+  }
+
+  /// Goes forward or back by `seconds`, paused: a picture at a time with the arrow keys.
+  func step(by seconds: Double) {
+    guard stage == .ready else { return }
+    player.pause()
+    isPlaying = false
+    seek(to: time + seconds)
   }
 
   /// The subtitle on screen now.
@@ -180,6 +227,168 @@ final class SubtitleEditor {
       let composition = item.videoComposition
     else { return }
     item.videoComposition = composition.mutableCopy() as? AVVideoComposition
+  }
+
+  // MARK: Editing
+
+  var canUndo: Bool { !undone.isEmpty }
+  var canRedo: Bool { !redone.isEmpty }
+
+  /// Remembers the subtitles as they are, before they change.
+  private func remember() {
+    undone.append(document.cues)
+    if undone.count > 200 { undone.removeFirst() }
+    redone = []
+    typing = nil
+  }
+
+  /// Changes the subtitles in one go that can be taken back.
+  private func change(_ work: (inout SubtitleDocument) -> Void) {
+    var changed = document
+    work(&changed)
+    guard changed.cues != document.cues else { return }
+    remember()
+    document = changed
+  }
+
+  func undo() {
+    guard let cues = undone.popLast() else { return }
+    redone.append(document.cues)
+    typing = nil
+    document.cues = cues
+  }
+
+  func redo() {
+    guard let cues = redone.popLast() else { return }
+    undone.append(document.cues)
+    typing = nil
+    document.cues = cues
+  }
+
+  /// A click on the video or in the timeline ends the typing in the list: the keys go back
+  /// to the editor, where the space bar plays.
+  func leaveText() {
+    guard let window = NSApp.keyWindow, window.firstResponder is NSText else { return }
+    window.makeFirstResponder(nil)
+  }
+
+  /// The pointer takes a subtitle in the timeline: what it does until it lets go is one
+  /// change.
+  func beginDrag() {
+    leaveText()
+    remember()
+  }
+
+  func endDrag() {
+    // Taken and put back where it was: nothing to take back.
+    if undone.last == document.cues { undone.removeLast() }
+  }
+
+  func move(_ id: SubtitleCue.ID, to start: Double) {
+    document.move(id, to: start, duration: duration)
+    if let cue = document.cues.first(where: { $0.id == id }) { seek(to: cue.start) }
+  }
+
+  func trim(_ id: SubtitleCue.ID, start: Double) {
+    document.trim(id, start: start, duration: duration)
+    if let cue = document.cues.first(where: { $0.id == id }) { seek(to: cue.start) }
+  }
+
+  func trim(_ id: SubtitleCue.ID, end: Double) {
+    document.trim(id, end: end, duration: duration)
+    // The last picture the subtitle is on.
+    if let cue = document.cues.first(where: { $0.id == id }) {
+      seek(to: max(cue.start, cue.end - 0.03))
+    }
+  }
+
+  /// Typing in a subtitle is one change, until another is typed in or a moment passes.
+  func setText(_ text: String, of id: SubtitleCue.ID) {
+    guard let index = document.cues.firstIndex(where: { $0.id == id }),
+      document.cues[index].text != text
+    else { return }
+    let now = ContinuousClock.now
+    if typing?.id != id || typing.map({ $0.at.duration(to: now) > .seconds(2) }) == true {
+      remember()
+    }
+    typing = (id, now)
+    document.cues[index].text = text
+  }
+
+  /// The subtitle the buttons of the timeline work on: the one taken, or the one on screen.
+  var target: SubtitleCue? {
+    selection.flatMap { id in document.cues.first { $0.id == id } } ?? shown
+  }
+
+  /// True where the subtitle on screen can be cut: not too near one of its ends.
+  var canSplit: Bool {
+    guard let shown else { return false }
+    return time - shown.start >= SubtitleDocument.shortest
+      && shown.end - time >= SubtitleDocument.shortest
+  }
+
+  /// Cuts the subtitle on screen where the video is.
+  func split() {
+    guard let shown, canSplit else { return }
+    change { selection = $0.split(shown.id, at: time, words: words) }
+  }
+
+  var canMerge: Bool {
+    guard let target else { return false }
+    return document.cues.last?.id != target.id
+  }
+
+  /// Makes one subtitle of the one taken and the next.
+  func merge() {
+    guard let target, canMerge else { return }
+    change { $0.merge(target.id) }
+    selection = target.id
+  }
+
+  var canAdd: Bool {
+    stage == .ready && shown == nil && time < duration - SubtitleDocument.shortest
+  }
+
+  /// Adds an empty subtitle where the video is.
+  func add() {
+    guard canAdd else { return }
+    change { selection = $0.add(at: time, duration: duration) }
+  }
+
+  func remove() {
+    guard let target else { return }
+    change { $0.remove(target.id) }
+    selection = nil
+  }
+
+  // MARK: Sound
+
+  /// Reads how loud the video is along its length, for the timeline.
+  private func listen(to url: URL) {
+    listening?.cancel()
+    peaks = []
+    listening = Task {
+      let found = await Task.detached(priority: .utility) { () -> [Float] in
+        guard let reader = try? await AudioFileReader.open(url) else { return [] }
+        let size = Int(AudioFileReader.sampleRate / Self.peakRate)
+        var peaks: [Float] = []
+        var (loudest, counted) = (Float(0), 0)
+        while !Task.isCancelled, let block = try? reader.nextBlock() {
+          for sample in block {
+            loudest = max(loudest, abs(sample))
+            counted += 1
+            if counted == size {
+              peaks.append(loudest)
+              (loudest, counted) = (0, 0)
+            }
+          }
+        }
+        // A quiet video still shows its shape.
+        let top = peaks.max() ?? 0
+        return top > 0 ? peaks.map { $0 / top } : peaks
+      }.value
+      if !Task.isCancelled { peaks = found }
+    }
   }
 
   // MARK: Keeping
@@ -216,6 +425,7 @@ final class SubtitleEditor {
   func close() {
     if keeping != nil { keep() }
     exporting?.cancel()
+    listening?.cancel()
     player.pause()
     if let ticker { player.removeTimeObserver(ticker) }
     ticker = nil
