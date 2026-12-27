@@ -37,12 +37,18 @@ public final class SubtitleRenderer: @unchecked Sendable {
     lock.withLock { self.document = document }
   }
 
-  /// The picture with the subtitle of `time` on it.
-  public func image(over picture: CIImage, at time: Double) -> CIImage {
+  /// The picture with the subtitle of `time` on it. In a `canvas` of another shape, the
+  /// picture is first put whole in its middle, over itself blurred.
+  public func image(over source: CIImage, at time: Double, in canvas: CGSize? = nil) -> CIImage {
     let document = lock.withLock { self.document }
+    guard !source.extent.isInfinite, !source.extent.isEmpty else { return source }
+    var picture = Self.adjusted(source, by: document.picture)
+    if let canvas, canvas.width > 1, canvas.height > 1,
+      abs(canvas.width - source.extent.width) > 1 || abs(canvas.height - source.extent.height) > 1
+    {
+      picture = Self.framed(picture, in: canvas)
+    }
     let frame = picture.extent
-    guard !frame.isInfinite, !frame.isEmpty else { return picture }
-    let picture = Self.adjusted(picture, by: document.picture)
     guard let cue = document.cue(at: time) else { return Self.drawn(picture) }
     let written = document.written(cue)
     guard !written.isEmpty else { return Self.drawn(picture) }
@@ -96,7 +102,7 @@ public final class SubtitleRenderer: @unchecked Sendable {
   /// The picture brighter or darker, with more or less contrast and color. The subtitles are
   /// drawn over it afterwards and keep their own colors.
   private static func adjusted(_ picture: CIImage, by adjustment: PictureAdjustment) -> CIImage {
-    guard adjustment != PictureAdjustment() else { return picture }
+    guard !adjustment.keepsColors else { return picture }
     let amount = { (value: Double) in min(max(value, -1), 1) }
     let filter = CIFilter.colorControls()
     filter.inputImage = picture
@@ -104,6 +110,31 @@ public final class SubtitleRenderer: @unchecked Sendable {
     filter.contrast = Float(1 + amount(adjustment.contrast) * 0.5)
     filter.saturation = Float(1 + amount(adjustment.saturation))
     return filter.outputImage?.cropped(to: picture.extent) ?? picture
+  }
+
+  /// The picture whole in the middle of a canvas of another shape, over itself made large
+  /// enough to fill the canvas, blurred and darkened.
+  static func framed(_ picture: CIImage, in canvas: CGSize) -> CIImage {
+    let whole = CGRect(origin: .zero, size: canvas)
+    let source = picture.extent
+    let placed = { (image: CIImage, scale: CGFloat) -> CIImage in
+      image.transformed(
+        by: CGAffineTransform(translationX: -source.minX, y: -source.minY)
+          .concatenating(CGAffineTransform(scaleX: scale, y: scale))
+          .concatenating(
+            CGAffineTransform(
+              translationX: ((canvas.width - source.width * scale) / 2).rounded(),
+              y: ((canvas.height - source.height * scale) / 2).rounded())))
+    }
+    let fill = max(canvas.width / source.width, canvas.height / source.height)
+    let fit = min(canvas.width / source.width, canvas.height / source.height)
+    // Blurred before it is made larger, which is the same picture for less work.
+    let blurred = picture.clampedToExtent()
+      .applyingGaussianBlur(sigma: canvas.height * 0.035 / fill).cropped(to: source)
+    let shade = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0.35)).cropped(to: whole)
+    return placed(picture, fit)
+      .composited(over: shade.composited(over: placed(blurred, fill)))
+      .cropped(to: whole)
   }
 
   /// A picture without a subtitle, drawn all the same. Given back as it came, it is passed on

@@ -69,6 +69,28 @@ import TympanCore
     #expect(abs(Int(gray[0]) - Int(gray[1])) < 3 && abs(Int(gray[1]) - Int(gray[2])) < 3)
   }
 
+  @Test func anUprightPictureIsPutWholeInAWideOneOverItselfBlurred() {
+    // Upright, red at the left and blue at the right.
+    let upright = CGRect(x: 0, y: 0, width: 90, height: 160)
+    let red = CIImage(color: CIColor(red: 1, green: 0, blue: 0)).cropped(
+      to: CGRect(x: 0, y: 0, width: 45, height: 160))
+    let picture = red.composited(
+      over: CIImage(color: CIColor(red: 0, green: 0, blue: 1)).cropped(to: upright))
+    let canvas = CGSize(width: 284, height: 160)
+    let wide = SubtitleRenderer(SubtitleDocument(cues: [])).image(over: picture, at: 0, in: canvas)
+    #expect(wide.extent == CGRect(origin: .zero, size: canvas))
+    // Whole in the middle, in its own colors.
+    #expect(color(of: wide, x: 110, y: 80)[0] > 240)
+    #expect(color(of: wide, x: 175, y: 80)[2] > 240)
+    // The sides are filled with the picture made larger, darker.
+    let left = color(of: wide, x: 20, y: 80)
+    #expect(left[0] > 100 && left[0] < 220 && left[2] < 60)
+    // In its own shape the picture is left as it is.
+    let same = SubtitleRenderer(SubtitleDocument(cues: [])).image(
+      over: picture, at: 0, in: upright.size)
+    #expect(same.extent == upright)
+  }
+
   @Test func aBandHasNoRoundedCorners() {
     var rounded = band
     // The rounding set for a box does not follow to the band.

@@ -37,6 +37,7 @@ final class SubtitleEditor {
     didSet {
       guard document != oldValue else { return }
       renderer.update(document)
+      if document.picture.fillsLandscape != oldValue.picture.fillsLandscape { reframe() }
       redraw()
       keepSoon()
     }
@@ -90,20 +91,12 @@ final class SubtitleEditor {
 
   /// The look last given to subtitles: the next video starts with it.
   private static let styleKey = "subtitleStyle"
-  private static let exportKey = "subtitleExport"
 
-  /// How large and how heavy the exported video is, as chosen last.
-  var exportOptions =
-    UserDefaults.standard.data(forKey: exportKey).flatMap {
-      try? JSONDecoder().decode(SubtitleExportOptions.self, from: $0)
-    } ?? SubtitleExportOptions()
-  {
-    didSet {
-      guard exportOptions != oldValue, let kept = try? JSONEncoder().encode(exportOptions)
-      else { return }
-      UserDefaults.standard.set(kept, forKey: Self.exportKey)
-    }
-  }
+  /// How large and how heavy the exported video is. Each video starts at its own size and
+  /// the best quality: what suited another one may not suit it.
+  var exportOptions = SubtitleExportOptions()
+  /// True when the video is higher than it is wide: it can be made a wide one.
+  private(set) var isUpright = false
   /// The pictures a second of the video.
   private(set) var frameRate = 30.0
 
@@ -185,7 +178,12 @@ final class SubtitleEditor {
   private func show(_ url: URL) async {
     let asset = AVURLAsset(url: url)
     do {
-      let composition = try await SubtitleExporter.composition(for: asset, renderer: renderer)
+      let composition = try await SubtitleExporter.composition(
+        for: asset, renderer: renderer, landscape: document.picture.fillsLandscape)
+      // A wide video made from an upright one is as high as it, and wider.
+      let upright = try await SubtitleExporter.composition(for: asset, renderer: renderer)
+        .renderSize
+      isUpright = upright.height > upright.width
       duration = try await asset.load(.duration).seconds
       pictureSize = composition.renderSize
       if let rate = try await asset.loadTracks(withMediaType: .video).first?.load(
@@ -280,6 +278,22 @@ final class SubtitleEditor {
   var movable: CGSize? { renderer.movable(at: time, in: pictureSize) }
 
   /// A paused video shows the picture it has: it is asked to draw it again.
+  /// The video takes its other shape, upright or wide: what shows it is made again.
+  private func reframe() {
+    guard let asset, let item = player.currentItem else { return }
+    let landscape = document.picture.fillsLandscape
+    Task {
+      guard
+        let composition = try? await SubtitleExporter.composition(
+          for: asset, renderer: renderer, landscape: landscape),
+        landscape == document.picture.fillsLandscape, item === player.currentItem
+      else { return }
+      item.videoComposition = composition
+      pictureSize = composition.renderSize
+      exportOptions.height = nil
+    }
+  }
+
   private func redraw() {
     guard player.rate == 0, let item = player.currentItem,
       let composition = item.videoComposition

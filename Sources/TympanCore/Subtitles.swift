@@ -134,6 +134,17 @@ public struct PictureAdjustment: Codable, Sendable, Equatable {
   public var contrast = 0.0
   /// How vivid the colors are: -1 leaves only grays.
   public var saturation = 0.0
+  /// True when an upright video is made a wide one: the video stays whole in the middle,
+  /// over itself made larger and blurred, which fills the sides.
+  public var fillsLandscape = false
+
+  /// True when the colors of the picture are left as they are.
+  public var keepsColors: Bool { brightness == 0 && contrast == 0 && saturation == 0 }
+
+  /// Leaves the colors of the picture as they are.
+  public mutating func resetColors() {
+    (brightness, contrast, saturation) = (0, 0, 0)
+  }
 
   public init() {}
 
@@ -142,6 +153,7 @@ public struct PictureAdjustment: Codable, Sendable, Equatable {
     brightness = try values.decodeIfPresent(Double.self, forKey: .brightness) ?? 0
     contrast = try values.decodeIfPresent(Double.self, forKey: .contrast) ?? 0
     saturation = try values.decodeIfPresent(Double.self, forKey: .saturation) ?? 0
+    fillsLandscape = try values.decodeIfPresent(Bool.self, forKey: .fillsLandscape) ?? false
   }
 }
 

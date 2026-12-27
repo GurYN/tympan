@@ -93,7 +93,7 @@ struct SubtitleEditorView: View {
     let reset: (() -> Void)? = editor.hasStartingLook ? nil : { editor.resetStyle() }
     return SubtitleStylePanel(
       style: Bindable(editor).document.style, picture: Bindable(editor).document.picture,
-      speakers: editor.speakers,
+      isUpright: editor.isUpright, speakers: editor.speakers,
       name: { editor.name(of: $0) },
       color: { Color(editor.document.color(of: $0)) },
       setColor: { editor.setColor($1, of: $0) },
@@ -218,9 +218,10 @@ struct SubtitleEditorView: View {
         GridRow {
           Text("Size").foregroundStyle(Theme.textSecondary)
           Picker("Size", selection: $editor.exportHeight) {
-            Text("Original (\(Self.points(editor.exportSize(at: nil))))").tag(Int?.none)
+            Text("Original · \(Self.points(editor.exportSize(at: nil)))").tag(Int?.none)
             ForEach(editor.exportHeights, id: \.self) { height in
-              Text("\(height)p (\(Self.points(editor.exportSize(at: height))))")
+              // The size as it is written, wide or upright: "720p" alone says a wide one.
+              Text("\(Self.points(editor.exportSize(at: height))) · \(height)p")
                 .tag(Int?.some(height))
             }
           }
@@ -541,6 +542,8 @@ private struct SubtitleStylePanel: View {
   @Binding var style: SubtitleStyle
   /// The brightness, contrast and colors of the video itself.
   @Binding var picture: PictureAdjustment
+  /// True when the video is higher than it is wide: it can be made a wide one.
+  let isUpright: Bool
   /// The speakers of the transcript; empty when they were not told apart.
   let speakers: [Int]
   let name: (Int) -> String
@@ -638,13 +641,25 @@ private struct SubtitleStylePanel: View {
           slider("Down", $style.y, in: 0...1)
         }
         section("Picture") {
+          if isUpright {
+            Picker("Shape", selection: $picture.fillsLandscape) {
+              Text("Upright").tag(false)
+              Text("Wide").tag(true)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .controlSize(.small)
+            .help(
+              "Wide makes a 16:9 video of an upright one: it stays whole in the middle, over "
+                + "itself blurred")
+          }
           slider("Brightness", $picture.brightness, in: -1...1)
           slider("Contrast", $picture.contrast, in: -1...1)
           slider("Saturation", $picture.saturation, in: -1...1)
-          Button("Reset the Picture") { picture = PictureAdjustment() }
+          Button("Reset the Picture") { picture.resetColors() }
             .buttonStyle(TileButtonStyle())
-            .disabled(picture == PictureAdjustment())
-            .help("Show the video as it is")
+            .disabled(picture.keepsColors)
+            .help("Show the video in its own colors")
         }
         Button("Reset the Look") { reset?() }
           .buttonStyle(TileButtonStyle())

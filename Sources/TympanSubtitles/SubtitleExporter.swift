@@ -83,17 +83,27 @@ public struct SubtitleExportOptions: Codable, Sendable, Equatable {
 public enum SubtitleExporter {
   /// What turns each picture of a video into the same one with its subtitle. Given to a
   /// player, it shows the subtitles; given to an export, it writes them.
-  public static func composition(for asset: AVAsset, renderer: SubtitleRenderer) async throws
-    -> AVVideoComposition
-  {
+  ///
+  /// With `landscape`, an upright video is made a wide one, as high as it is: the renderer
+  /// puts it whole in the middle, over itself blurred.
+  public static func composition(
+    for asset: AVAsset, renderer: SubtitleRenderer, landscape: Bool = false
+  ) async throws -> AVVideoComposition {
     guard let track = try await asset.loadTracks(withMediaType: .video).first else {
       throw SubtitleExportError.noPicture
     }
     let composition = try await AVMutableVideoComposition.videoComposition(with: asset) {
       request in
       request.finish(
-        with: renderer.image(over: request.sourceImage, at: request.compositionTime.seconds),
+        with: renderer.image(
+          over: request.sourceImage, at: request.compositionTime.seconds,
+          in: request.renderSize),
         context: nil)
+    }
+    let size = composition.renderSize
+    if landscape, size.height > size.width {
+      composition.renderSize = CGSize(
+        width: (size.height * 16 / 9 / 2).rounded() * 2, height: size.height)
     }
     // A video that does not say what its colors are is taken for an ordinary one. Left
     // unsaid, a picture with a subtitle and one without are not shown in the same colors.
@@ -117,7 +127,8 @@ public enum SubtitleExporter {
     progress: @escaping @Sendable (Double) -> Void = { _ in }
   ) async throws {
     let composition = try await composition(
-      for: asset, renderer: SubtitleRenderer(subtitles))
+      for: asset, renderer: SubtitleRenderer(subtitles),
+      landscape: subtitles.picture.fillsLandscape)
     let picture = try await asset.loadTracks(withMediaType: .video)
     let sound = try await asset.loadTracks(withMediaType: .audio).first
     let duration = try await asset.load(.duration).seconds
