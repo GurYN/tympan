@@ -41,11 +41,10 @@ public final class SubtitleRenderer: @unchecked Sendable {
   public func image(over picture: CIImage, at time: Double) -> CIImage {
     let document = lock.withLock { self.document }
     let frame = picture.extent
-    guard !frame.isInfinite, !frame.isEmpty, let cue = document.cue(at: time) else {
-      return picture
-    }
+    guard !frame.isInfinite, !frame.isEmpty else { return picture }
+    guard let cue = document.cue(at: time) else { return Self.drawn(picture) }
     let written = document.written(cue)
-    guard !written.isEmpty else { return picture }
+    guard !written.isEmpty else { return Self.drawn(picture) }
 
     // The look of this subtitle: the one of all of them, in the color of who talks.
     var style = document.style
@@ -91,6 +90,16 @@ public final class SubtitleRenderer: @unchecked Sendable {
         translationX: (left - text.margin).rounded(),
         y: (box.minY + padding - text.margin).rounded()))
     return placed.composited(over: result).cropped(to: frame)
+  }
+
+  /// A picture without a subtitle, drawn all the same. Given back as it came, it is passed on
+  /// untouched, while one with a subtitle is drawn again, which changes its colors a little:
+  /// the whole video would flicker each time a subtitle comes or goes.
+  private static func drawn(_ picture: CIImage) -> CIImage {
+    let frame = picture.extent
+    let nothing = CIImage(color: .clear).cropped(
+      to: CGRect(x: frame.minX, y: frame.minY, width: 1, height: 1))
+    return nothing.composited(over: picture)
   }
 
   /// The size of what moves when the subtitles are moved, in a picture of `size`: the text of
