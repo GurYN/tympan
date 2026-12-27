@@ -44,10 +44,12 @@ public final class SubtitleRenderer: @unchecked Sendable {
     guard !frame.isInfinite, !frame.isEmpty, let cue = document.cue(at: time) else {
       return picture
     }
-    let written = cue.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let written = document.written(cue)
     guard !written.isEmpty else { return picture }
 
-    let style = document.style
+    // The look of this subtitle: the one of all of them, in the color of who talks.
+    var style = document.style
+    style.textColor = document.textColor(of: cue)
     let text = text(written, style: style, in: frame.size)
     let box = Self.box(for: text.size, style: style, in: frame)
     var result = picture
@@ -93,7 +95,7 @@ public final class SubtitleRenderer: @unchecked Sendable {
   public func movable(at time: Double, in size: CGSize) -> CGSize? {
     let document = lock.withLock { self.document }
     guard let cue = document.cue(at: time) else { return nil }
-    let written = cue.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let written = document.written(cue)
     guard !written.isEmpty else { return nil }
     let text = text(written, style: document.style, in: size)
     let padding = Self.padding(document.style, in: CGRect(origin: .zero, size: size))

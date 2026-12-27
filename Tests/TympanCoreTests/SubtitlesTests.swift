@@ -98,10 +98,85 @@ import Testing
     #expect(style == expected)
   }
 
+  @Test func eachLanguageKeepsItsOwnSubtitles() {
+    var document = SubtitleDocument(cues: [SubtitleCue(text: "Good day.", start: 0, end: 1)])
+    let french = [SubtitleCue(text: "Bonjour.", start: 0, end: 1)]
+
+    document.show("fr") { french }
+    #expect(document.language == "fr")
+    #expect(document.cues == french)
+
+    // What was changed in one language is found again when coming back to it.
+    document.cues[0].text = "Bonne journée."
+    document.show(nil) { [] }
+    #expect(document.language == nil)
+    #expect(document.cues.map(\.text) == ["Good day."])
+    document.show("fr") { french }
+    #expect(document.cues.map(\.text) == ["Bonne journée."])
+
+    // The same language again changes nothing.
+    document.show("fr") { [] }
+    #expect(document.cues.map(\.text) == ["Bonne journée."])
+  }
+
+  @Test func aTranslatedSentenceTooLongIsSharedOutWithItsTime() {
+    let long =
+      "Nous allons d'abord regarder le tableau de bord, qui vous donne un résumé de vos "
+      + "ventes pour la semaine, le mois et l'année."
+    let cues = SubtitleDocument.cues(translated: [
+      Segment(text: "Bonjour.", start: 0, end: 1, speaker: 2),
+      Segment(text: long, start: 2, end: 12, speaker: 1),
+    ])
+
+    #expect(cues.first?.text == "Bonjour.")
+    #expect(cues.first?.speaker == 2)
+    #expect(cues.count == 3)
+    #expect(cues.dropFirst().map(\.text).joined(separator: " ") == long)
+    #expect(cues.allSatisfy { $0.text.count <= 84 })
+    #expect(cues[1].start == 2)
+    #expect(cues[2].end == 12)
+    #expect(cues[1].end == cues[2].start)
+    #expect(cues[1].end > 4 && cues[1].end < 10)
+  }
+
+  @Test func aSubtitleNamesWhoTalksWhereTheSpeakerChanges() {
+    var document = SubtitleDocument(cues: [
+      SubtitleCue(text: "Hello.", start: 0, end: 1, speaker: 1),
+      SubtitleCue(text: "How are you?", start: 1, end: 2, speaker: 1),
+      SubtitleCue(text: "Fine.", start: 2, end: 3, speaker: 2),
+      SubtitleCue(text: "Nobody.", start: 3, end: 4),
+    ])
+    document.speakerNames = [1: "Ann"]
+    #expect(document.cues.map(document.written) == ["Hello.", "How are you?", "Fine.", "Nobody."])
+    #expect(document.textColor(of: document.cues[2]) == .white)
+
+    document.style.speakers = .name
+    #expect(
+      document.cues.map(document.written)
+        == ["Ann: Hello.", "How are you?", "Speaker 2: Fine.", "Nobody."])
+
+    document.style.speakers = .color
+    #expect(document.cues.map(document.written) == ["Hello.", "How are you?", "Fine.", "Nobody."])
+    #expect(document.textColor(of: document.cues[0]) == SubtitleStyle.color(of: 1))
+    #expect(document.textColor(of: document.cues[2]) == SubtitleStyle.color(of: 2))
+    #expect(document.textColor(of: document.cues[3]) == .white)
+  }
+
+  @Test func subtitlesKeptByAnEarlierVersionAreAsItWasSaid() throws {
+    let old = Data(#"{"cues": [], "style": {}}"#.utf8)
+    let document = try JSONDecoder().decode(SubtitleDocument.self, from: old)
+    #expect(document.language == nil)
+    #expect(document.others.isEmpty)
+    #expect(document.speakerNames.isEmpty)
+  }
+
   @Test func aDocumentComesBackAsItWasKept() throws {
     var document = SubtitleDocument(cues: [SubtitleCue(text: "One", start: 1, end: 2, speaker: 2)])
     document.style.backgroundBlur = 0.4
     document.style.textColor = SubtitleColor(red: 1, green: 0.8, blue: 0)
+    document.style.speakers = .name
+    document.speakerNames = [2: "Ann"]
+    document.show("fr") { [SubtitleCue(text: "Un", start: 1, end: 2)] }
     let kept = try JSONEncoder().encode(document)
 
     #expect(try JSONDecoder().decode(SubtitleDocument.self, from: kept) == document)

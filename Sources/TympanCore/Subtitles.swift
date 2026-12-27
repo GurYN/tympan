@@ -48,6 +48,28 @@ public struct SubtitleStyle: Codable, Sendable, Equatable {
     case band
   }
 
+  /// How a subtitle says who talks, when the speakers were told apart.
+  public enum Speakers: String, Codable, Sendable, CaseIterable {
+    case none
+    /// Their name before what they say, where the speaker changes.
+    case name
+    /// A color of the text for each of them.
+    case color
+  }
+
+  /// The colors of the speakers, in turn.
+  public static let speakerColors = [
+    SubtitleColor(red: 0.74, green: 0.65, blue: 1),
+    SubtitleColor(red: 0.36, green: 0.82, blue: 0.76),
+    SubtitleColor(red: 1, green: 0.69, blue: 0.36),
+    SubtitleColor(red: 0.98, green: 0.52, blue: 0.72),
+    SubtitleColor(red: 0.55, green: 0.8, blue: 0.4), SubtitleColor(red: 0.45, green: 0.7, blue: 1),
+  ]
+
+  public static func color(of speaker: Int) -> SubtitleColor {
+    speakerColors[(max(speaker, 1) - 1) % speakerColors.count]
+  }
+
   /// A font family; empty for the system font.
   public var fontFamily = ""
   /// The size of the letters.
@@ -75,6 +97,7 @@ public struct SubtitleStyle: Codable, Sendable, Equatable {
   /// centered; at 1 their bottom edge touches the bottom of the picture.
   public var x = 0.5
   public var y = 0.92
+  public var speakers = Speakers.none
 
   public init() {}
 
@@ -100,6 +123,7 @@ public struct SubtitleStyle: Codable, Sendable, Equatable {
     padding = value(.padding, base.padding)
     x = value(.x, base.x)
     y = value(.y, base.y)
+    speakers = value(.speakers, base.speakers)
   }
 }
 
@@ -108,10 +132,82 @@ public struct SubtitleDocument: Codable, Sendable, Equatable {
   /// In the order they are shown.
   public var cues: [SubtitleCue]
   public var style: SubtitleStyle
+  /// The language the subtitles are in ("fr"); nil when they are as it was said.
+  public var language: String?
+  /// The subtitles of the other languages that were worked on, set aside by language; the
+  /// ones as it was said are under the empty language.
+  public var others: [String: [SubtitleCue]] = [:]
+  /// The names given to the speakers, by number.
+  public var speakerNames: [Int: String] = [:]
 
   public init(cues: [SubtitleCue], style: SubtitleStyle = SubtitleStyle()) {
     self.cues = cues
     self.style = style
+  }
+
+  /// Subtitles kept by an earlier version have no language, which is as it was said.
+  public init(from decoder: any Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    cues = try values.decode([SubtitleCue].self, forKey: .cues)
+    style = try values.decodeIfPresent(SubtitleStyle.self, forKey: .style) ?? SubtitleStyle()
+    language = try values.decodeIfPresent(String.self, forKey: .language)
+    others = try values.decodeIfPresent([String: [SubtitleCue]].self, forKey: .others) ?? [:]
+    speakerNames = try values.decodeIfPresent([Int: String].self, forKey: .speakerNames) ?? [:]
+  }
+
+  /// Shows the subtitles of another language. The ones shown are set aside as they are, to
+  /// come back with their language; the others come back as they were left, or are made by
+  /// `start` the first time.
+  public mutating func show(_ language: String?, start: () -> [SubtitleCue]) {
+    guard language != self.language else { return }
+    others[self.language ?? ""] = cues
+    cues = others.removeValue(forKey: language ?? "") ?? start()
+    self.language = language
+  }
+
+  /// The subtitles of a translation. `segments` are its sentences, each with the time it
+  /// was said in: a translation has no word timings, so a sentence too long for one
+  /// subtitle is shared out and each part takes its share of the time.
+  public static func cues(translated segments: [Segment]) -> [SubtitleCue] {
+    var cues: [SubtitleCue] = []
+    for segment in segments {
+      let written = segment.text.split(whereSeparator: \.isWhitespace).map {
+        Word(text: String($0), start: 0, end: 0)
+      }
+      let pieces = shared(written, maxCharacters: 84)
+      let total = Double(max(1, written.reduce(0) { $0 + $1.text.count }))
+      var done = 0.0
+      for piece in pieces {
+        let start = segment.start + (segment.end - segment.start) * done / total
+        done += Double(written[piece].reduce(0) { $0 + $1.text.count })
+        let end = segment.start + (segment.end - segment.start) * done / total
+        cues.append(
+          SubtitleCue(
+            text: written[piece].map(\.text).joined(separator: " "), start: start,
+            end: max(start, end), speaker: segment.speaker))
+      }
+    }
+    for index in cues.indices.dropLast() where cues[index].end > cues[index + 1].start {
+      cues[index].end = max(cues[index].start, cues[index + 1].start)
+    }
+    return cues
+  }
+
+  /// What a subtitle writes: its text, after the name of who talks where the look asks for
+  /// names and the speaker is not the one of the subtitle before.
+  public func written(_ cue: SubtitleCue) -> String {
+    let text = cue.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard style.speakers == .name, let speaker = cue.speaker, !text.isEmpty,
+      let index = cues.firstIndex(where: { $0.id == cue.id }),
+      index == 0 || cues[index - 1].speaker != speaker
+    else { return text }
+    return "\(speakerNames[speaker] ?? "Speaker \(speaker)"): \(text)"
+  }
+
+  /// The color of the text of a subtitle: the speaker's where the look asks for it.
+  public func textColor(of cue: SubtitleCue) -> SubtitleColor {
+    guard style.speakers == .color, let speaker = cue.speaker else { return style.textColor }
+    return SubtitleStyle.color(of: speaker)
   }
 
   /// The subtitles a transcript starts with: two lines at most, cut at the ends of sentences,
