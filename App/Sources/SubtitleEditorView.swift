@@ -728,7 +728,7 @@ private struct SubtitleStylePanel: View {
   }
 
   private var tabs: some View {
-    HStack(spacing: 2) {
+    HStack(spacing: speakers.isEmpty ? 4 : 2) {
       ForEach(Tab.allCases.filter { $0 != .speakers || !speakers.isEmpty }, id: \.self) { item in
         let isShown = item == shown
         Button {
@@ -741,9 +741,10 @@ private struct SubtitleStylePanel: View {
               .lineLimit(1)
               .fixedSize()
           }
-          // As wide as its title: the titles are not of the same length.
-          .frame(minWidth: 40)
-          .padding(.horizontal, 7)
+          // Three tabs share the width; four are each as wide as their title, which are
+          // not of the same length.
+          .frame(minWidth: 40, maxWidth: speakers.isEmpty ? .infinity : nil)
+          .padding(.horizontal, speakers.isEmpty ? 0 : 7)
           .padding(.vertical, 7)
           .foregroundStyle(isShown ? Theme.accent : Theme.textSecondary)
           .background(
@@ -754,7 +755,7 @@ private struct SubtitleStylePanel: View {
         .buttonStyle(.plain)
         .help(item.help)
         .accessibilityAddTraits(isShown ? .isSelected : [])
-        if item != .picture { Spacer(minLength: 0) }
+        if item != .picture, !speakers.isEmpty { Spacer(minLength: 0) }
       }
     }
     .padding(.horizontal, 6)
