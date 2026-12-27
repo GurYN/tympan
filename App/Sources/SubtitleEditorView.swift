@@ -2,10 +2,12 @@ import AVFoundation
 import AppKit
 import SwiftUI
 import TympanCore
+import TympanSubtitles
 
 /// The subtitle editor: the subtitles on the left, the video in the middle, their look on the
 /// right, and the timeline under them.
 struct SubtitleEditorView: View {
+  @State private var isChoosingExport = false
   let model: AppModel
   let entry: Int64
   @State private var editor: SubtitleEditor?
@@ -196,13 +198,72 @@ struct SubtitleEditorView: View {
 
   private func exportButton(_ editor: SubtitleEditor) -> some View {
     Button {
-      editor.exportVideo()
+      isChoosingExport = true
     } label: {
       Label("Export Video…", systemImage: "square.and.arrow.up")
     }
     .buttonStyle(PrimaryButtonStyle())
     .disabled(editor.stage != .ready || editor.document.cues.isEmpty)
     .help("Write the video with its subtitles in the picture")
+    .popover(isPresented: $isChoosingExport, arrowEdge: .bottom) { exportChoices(editor) }
+  }
+
+  /// How large and how heavy the video is written, before asking where.
+  private func exportChoices(_ editor: SubtitleEditor) -> some View {
+    @Bindable var editor = editor
+    return VStack(alignment: .leading, spacing: 12) {
+      Text("Export Video")
+        .font(.system(size: 13, weight: .semibold))
+      Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 10) {
+        GridRow {
+          Text("Size").foregroundStyle(Theme.textSecondary)
+          Picker("Size", selection: $editor.exportHeight) {
+            Text("Original (\(Self.points(editor.exportSize(at: nil))))").tag(Int?.none)
+            ForEach(editor.exportHeights, id: \.self) { height in
+              Text("\(height)p (\(Self.points(editor.exportSize(at: height))))")
+                .tag(Int?.some(height))
+            }
+          }
+          .labelsHidden()
+          .help("The size of the picture: smaller makes a lighter file")
+        }
+        GridRow {
+          Text("Quality").foregroundStyle(Theme.textSecondary)
+          Picker("Quality", selection: $editor.exportOptions.quality) {
+            Text("High").tag(SubtitleExportOptions.Quality.high)
+            Text("Medium").tag(SubtitleExportOptions.Quality.medium)
+            Text("Low").tag(SubtitleExportOptions.Quality.low)
+          }
+          .labelsHidden()
+          .pickerStyle(.segmented)
+          .help("How finely the picture is kept: lower makes a lighter file")
+        }
+      }
+      .font(.system(size: 12.5))
+      Text(
+        "About \(editor.exportBytes.formatted(.byteCount(style: .file))) · MP4, H.264"
+      )
+      .font(.system(size: 12).monospacedDigit())
+      .foregroundStyle(Theme.textSecondary)
+      HStack {
+        Spacer()
+        Button("Export…") {
+          isChoosingExport = false
+          editor.exportVideo()
+        }
+        .buttonStyle(PrimaryButtonStyle())
+        .keyboardShortcut(.defaultAction)
+      }
+    }
+    .padding(16)
+    .frame(width: 300)
+    .foregroundStyle(Theme.text)
+    .tint(Theme.accent)
+    .preferredColorScheme(.dark)
+  }
+
+  private static func points(_ size: CGSize) -> String {
+    "\(Int(size.width)) × \(Int(size.height))"
   }
 }
 

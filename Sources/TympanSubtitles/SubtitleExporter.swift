@@ -14,6 +14,71 @@ public enum SubtitleExportError: Error, Equatable, CustomStringConvertible {
   }
 }
 
+/// How large and how heavy the exported video is.
+public struct SubtitleExportOptions: Codable, Sendable, Equatable {
+  public enum Quality: String, Codable, Sendable, CaseIterable {
+    case high, medium, low
+
+    /// The bits written for each point of each picture.
+    var bitsPerPoint: Double {
+      switch self {
+      case .high: 0.18
+      case .medium: 0.09
+      case .low: 0.045
+      }
+    }
+  }
+
+  /// The length of the short side of the picture, 1080 for "1080p"; nil for the size of the
+  /// original.
+  public var height: Int?
+  public var quality = Quality.high
+
+  public init(height: Int? = nil, quality: Quality = .high) {
+    self.height = height
+    self.quality = quality
+  }
+
+  /// The usual sizes, by their short side.
+  public static let heights = [2160, 1440, 1080, 720, 480]
+  /// The sound, when it has to be written again.
+  static let soundBitRate = 160_000
+
+  /// The usual sizes smaller than a picture: a video is not made larger than it is.
+  public static func heights(under size: CGSize) -> [Int] {
+    heights.filter { Double($0) < min(size.width, size.height).rounded() }
+  }
+
+  /// The size of the picture written for an original of `size`, in its shape. A video is
+  /// written with even numbers of points.
+  public func size(of original: CGSize) -> CGSize {
+    let short = min(original.width, original.height)
+    guard let height, short > 0, CGFloat(height) < short else {
+      return CGSize(width: Self.even(original.width), height: Self.even(original.height))
+    }
+    let scale = CGFloat(height) / short
+    return CGSize(
+      width: Self.even(original.width * scale), height: Self.even(original.height * scale))
+  }
+
+  private static func even(_ length: CGFloat) -> CGFloat {
+    max(2, (length / 2).rounded() * 2)
+  }
+
+  /// The bits a second of the picture, for an original of `size` at `frameRate`.
+  public func bitRate(of original: CGSize, frameRate: Double) -> Int {
+    let size = size(of: original)
+    let rate = frameRate.isFinite && frameRate > 0 ? min(frameRate, 60) : 30
+    return max(200_000, Int(size.width * size.height * rate * quality.bitsPerPoint))
+  }
+
+  /// About how many bytes the file is, for a video that lasts `duration` seconds.
+  public func bytes(of original: CGSize, frameRate: Double, duration: Double) -> Int64 {
+    let bits = Double(bitRate(of: original, frameRate: frameRate) + Self.soundBitRate)
+    return Int64(bits * max(0, duration) / 8)
+  }
+}
+
 /// Makes a video with its subtitles drawn in the picture.
 public enum SubtitleExporter {
   /// What turns each picture of a video into the same one with its subtitle. Given to a
@@ -43,37 +108,173 @@ public enum SubtitleExporter {
     return composition
   }
 
-  /// Writes the video to `url` as an MP4 file, at the size of the original and with its
-  /// sound. `progress` is told how far it is, from 0 to 1. Cancelling the task stops it and
-  /// leaves no file.
+  /// Writes the video to `url` as an MP4 file with its sound, as large and as heavy as
+  /// `options` say. `progress` is told how far it is, from 0 to 1. Cancelling the task stops
+  /// it and leaves no file.
   public static func export(
-    _ asset: AVAsset, subtitles: SubtitleDocument, to url: URL,
+    _ asset: AVAsset, subtitles: SubtitleDocument,
+    options: SubtitleExportOptions = SubtitleExportOptions(), to url: URL,
     progress: @escaping @Sendable (Double) -> Void = { _ in }
   ) async throws {
     let composition = try await composition(
       for: asset, renderer: SubtitleRenderer(subtitles))
-    guard
-      let session = AVAssetExportSession(
-        asset: asset, presetName: AVAssetExportPresetHighestQuality)
-    else { throw SubtitleExportError.cannotExport(reason: "this video cannot be read.") }
-    session.videoComposition = composition
+    let picture = try await asset.loadTracks(withMediaType: .video)
+    let sound = try await asset.loadTracks(withMediaType: .audio).first
+    let duration = try await asset.load(.duration).seconds
+    let frameRate = Double(try await picture.first?.load(.nominalFrameRate) ?? 30)
+    let size = options.size(of: composition.renderSize)
 
-    // An export does not write over a file.
-    try? FileManager.default.removeItem(at: url)
-    // The session is watched from one task and run from this one, which it allows.
-    nonisolated(unsafe) let watched = session
-    let watching = Task {
-      for await state in watched.states(updateInterval: 0.2) {
-        if case .exporting(let done) = state { progress(done.fractionCompleted) }
-      }
-    }
-    defer { watching.cancel() }
     do {
-      try await session.export(to: url, as: .mp4)
+      // An export does not write over a file.
+      try? FileManager.default.removeItem(at: url)
+      let reader = try AVAssetReader(asset: asset)
+      let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+      writer.shouldOptimizeForNetworkUse = true
+
+      // The pictures, each with its subtitle, written smaller when asked.
+      let pictures = AVAssetReaderVideoCompositionOutput(
+        videoTracks: picture,
+        videoSettings: [
+          kCVPixelBufferPixelFormatTypeKey as String:
+            kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        ])
+      pictures.videoComposition = composition
+      var settings: [String: Any] = [
+        AVVideoCodecKey: AVVideoCodecType.h264,
+        AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height),
+        AVVideoScalingModeKey: AVVideoScalingModeResizeAspect,
+        AVVideoCompressionPropertiesKey: [
+          AVVideoAverageBitRateKey: options.bitRate(
+            of: composition.renderSize, frameRate: frameRate),
+          AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+          AVVideoExpectedSourceFrameRateKey: frameRate,
+        ] as [String: Any],
+      ]
+      if let primaries = composition.colorPrimaries,
+        let transfer = composition.colorTransferFunction, let matrix = composition.colorYCbCrMatrix
+      {
+        settings[AVVideoColorPropertiesKey] = [
+          AVVideoColorPrimariesKey: primaries, AVVideoTransferFunctionKey: transfer,
+          AVVideoYCbCrMatrixKey: matrix,
+        ]
+      }
+      let written = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+      guard reader.canAdd(pictures), writer.canAdd(written) else {
+        throw SubtitleExportError.cannotExport(reason: "this video cannot be read.")
+      }
+      reader.add(pictures)
+      writer.add(written)
+
+      // The sound goes as it is when an MP4 file can hold it, and is written again if not.
+      var heard: (AVAssetReaderOutput, AVAssetWriterInput)?
+      if let sound {
+        let format = try await sound.load(.formatDescriptions).first
+        let fits = format?.mediaSubType == .mpeg4AAC
+        let output = AVAssetReaderTrackOutput(
+          track: sound,
+          outputSettings: fits ? nil : [AVFormatIDKey: kAudioFormatLinearPCM])
+        let input = AVAssetWriterInput(
+          mediaType: .audio,
+          outputSettings: fits
+            ? nil
+            : [
+              AVFormatIDKey: kAudioFormatMPEG4AAC, AVNumberOfChannelsKey: 2,
+              AVSampleRateKey: 48_000,
+              AVEncoderBitRateKey: SubtitleExportOptions.soundBitRate,
+            ], sourceFormatHint: fits ? format : nil)
+        if reader.canAdd(output), writer.canAdd(input) {
+          reader.add(output)
+          writer.add(input)
+          heard = (output, input)
+        }
+      }
+
+      guard reader.startReading(), writer.startWriting() else {
+        throw reader.error ?? writer.error
+          ?? SubtitleExportError.cannotExport(reason: "this video cannot be read.")
+      }
+      writer.startSession(atSourceTime: .zero)
+
+      // Both are read from other threads, which a reader allows once it has started.
+      nonisolated(unsafe) let stopped = reader
+      await withTaskCancellationHandler {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+          let left = Countdown(heard == nil ? 1 : 2) { done.resume() }
+          move(pictures, to: written, on: DispatchQueue(label: "tympan.export.picture")) {
+            if duration > 0 { progress(min(1, max(0, $0.seconds / duration))) }
+          } done: {
+            left.one()
+          }
+          if let heard {
+            move(heard.0, to: heard.1, on: DispatchQueue(label: "tympan.export.sound")) { _ in
+            } done: {
+              left.one()
+            }
+          }
+        }
+      } onCancel: {
+        stopped.cancelReading()
+      }
+
+      if Task.isCancelled {
+        writer.cancelWriting()
+        throw CancellationError()
+      }
+      if reader.status == .failed {
+        writer.cancelWriting()
+        throw reader.error ?? SubtitleExportError.cannotExport(reason: "it cannot be read.")
+      }
+      await writer.finishWriting()
+      if writer.status != .completed {
+        throw writer.error ?? SubtitleExportError.cannotExport(reason: "it cannot be written.")
+      }
+      progress(1)
     } catch {
       try? FileManager.default.removeItem(at: url)
       if Task.isCancelled || error is CancellationError { throw CancellationError() }
+      if let error = error as? SubtitleExportError { throw error }
       throw SubtitleExportError.cannotExport(reason: error.localizedDescription)
+    }
+  }
+
+  /// Passes everything a reader gives to a writer, as fast as the writer takes it, and says
+  /// when nothing is left.
+  private static func move(
+    _ output: AVAssetReaderOutput, to input: AVAssetWriterInput, on queue: DispatchQueue,
+    each: @escaping @Sendable (CMTime) -> Void, done: @escaping @Sendable () -> Void
+  ) {
+    nonisolated(unsafe) let output = output
+    nonisolated(unsafe) let input = input
+    input.requestMediaDataWhenReady(on: queue) {
+      while input.isReadyForMoreMediaData {
+        guard let sample = output.copyNextSampleBuffer(), input.append(sample) else {
+          // The end, or a failure that the reader or the writer tells afterwards.
+          input.markAsFinished()
+          done()
+          return
+        }
+        each(sample.presentationTimeStamp)
+      }
+    }
+  }
+
+  /// Calls `end` once it was told `count` times that something is over.
+  private final class Countdown: @unchecked Sendable {
+    private let lock = NSLock()
+    private var left: Int
+    private let end: @Sendable () -> Void
+
+    init(_ count: Int, end: @escaping @Sendable () -> Void) {
+      left = count
+      self.end = end
+    }
+
+    func one() {
+      let isOver = lock.withLock {
+        left -= 1
+        return left == 0
+      }
+      if isOver { end() }
     }
   }
 }

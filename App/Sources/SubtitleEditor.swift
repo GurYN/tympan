@@ -90,6 +90,41 @@ final class SubtitleEditor {
 
   /// The look last given to subtitles: the next video starts with it.
   private static let styleKey = "subtitleStyle"
+  private static let exportKey = "subtitleExport"
+
+  /// How large and how heavy the exported video is, as chosen last.
+  var exportOptions =
+    UserDefaults.standard.data(forKey: exportKey).flatMap {
+      try? JSONDecoder().decode(SubtitleExportOptions.self, from: $0)
+    } ?? SubtitleExportOptions()
+  {
+    didSet {
+      guard exportOptions != oldValue, let kept = try? JSONEncoder().encode(exportOptions)
+      else { return }
+      UserDefaults.standard.set(kept, forKey: Self.exportKey)
+    }
+  }
+  /// The pictures a second of the video.
+  private(set) var frameRate = 30.0
+
+  /// The usual sizes this video can be exported at, smaller than it is.
+  var exportHeights: [Int] { SubtitleExportOptions.heights(under: pictureSize) }
+
+  /// The size chosen, when this video can be exported at it; nil for its own size.
+  var exportHeight: Int? {
+    get { exportOptions.height.flatMap { exportHeights.contains($0) ? $0 : nil } }
+    set { exportOptions.height = newValue }
+  }
+
+  /// The size of the picture of the exported video.
+  func exportSize(at height: Int?) -> CGSize {
+    SubtitleExportOptions(height: height).size(of: pictureSize)
+  }
+
+  /// About how many bytes the exported video is.
+  var exportBytes: Int64 {
+    exportOptions.bytes(of: pictureSize, frameRate: frameRate, duration: duration)
+  }
 
   init(entry: Int64, history: HistoryCenter) {
     self.entry = entry
@@ -153,6 +188,11 @@ final class SubtitleEditor {
       let composition = try await SubtitleExporter.composition(for: asset, renderer: renderer)
       duration = try await asset.load(.duration).seconds
       pictureSize = composition.renderSize
+      if let rate = try await asset.loadTracks(withMediaType: .video).first?.load(
+        .nominalFrameRate), rate > 0
+      {
+        frameRate = Double(rate)
+      }
       let item = AVPlayerItem(asset: asset)
       item.videoComposition = composition
       player.replaceCurrentItem(with: item)
@@ -559,10 +599,12 @@ final class SubtitleEditor {
     isPlaying = false
     export = .running(0)
     let subtitles = document
+    let options = exportOptions
     exporting = Task {
       let started = ContinuousClock.now
       do {
-        try await SubtitleExporter.export(asset, subtitles: subtitles, to: url) { done in
+        try await SubtitleExporter.export(asset, subtitles: subtitles, options: options, to: url) {
+          done in
           Task { @MainActor in
             if case .running = self.export { self.export = .running(done) }
           }

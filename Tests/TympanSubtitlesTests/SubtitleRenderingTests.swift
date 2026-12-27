@@ -176,6 +176,43 @@ import TympanCore
     #expect(color(of: after, x: 3, y: 170)[0] < 150)
   }
 
+  @Test func theVideoIsExportedSmallerWhenAsked() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "tympan-subtitles-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let source = folder.appendingPathComponent("source.mp4")
+    let result = folder.appendingPathComponent("result.mp4")
+    try await video(at: source)
+
+    var document = band
+    document.cues = [SubtitleCue(text: "Hello", start: 0, end: 0.5)]
+    try await SubtitleExporter.export(
+      AVURLAsset(url: source), subtitles: document,
+      options: SubtitleExportOptions(height: 90, quality: .low), to: result)
+
+    let exported = AVURLAsset(url: result)
+    let track = try #require(try await exported.loadTracks(withMediaType: .video).first)
+    #expect(try await track.load(.naturalSize) == CGSize(width: 160, height: 90))
+    #expect(abs(try await exported.load(.duration).seconds - 1) < 0.15)
+  }
+
+  @Test func theSizesOfAnExportKeepTheShapeOfThePicture() {
+    let wide = CGSize(width: 1920, height: 1080)
+    #expect(SubtitleExportOptions.heights(under: wide) == [720, 480])
+    #expect(SubtitleExportOptions().size(of: wide) == wide)
+    #expect(SubtitleExportOptions(height: 720).size(of: wide) == CGSize(width: 1280, height: 720))
+    // Never larger than the original, and the short side of an upright video counts.
+    #expect(SubtitleExportOptions(height: 2160).size(of: wide) == wide)
+    let upright = CGSize(width: 1080, height: 1920)
+    #expect(
+      SubtitleExportOptions(height: 720).size(of: upright) == CGSize(width: 720, height: 1280))
+    // Lower quality, lighter file.
+    let high = SubtitleExportOptions(quality: .high).bytes(of: wide, frameRate: 30, duration: 60)
+    let low = SubtitleExportOptions(quality: .low).bytes(of: wide, frameRate: 30, duration: 60)
+    #expect(low < high / 2)
+  }
+
   @Test func aFileWithoutAPictureIsRefused() async throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(
       "tympan-subtitles-\(UUID().uuidString)")
