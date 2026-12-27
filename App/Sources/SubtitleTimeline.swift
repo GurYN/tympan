@@ -68,6 +68,15 @@ struct SubtitleTimeline: View {
       }
       .keyboardShortcut("z", modifiers: [.command, .shift])
       Spacer()
+      // The sound of a long video takes a while to read: it is drawn as it comes.
+      if editor.isReadingSound {
+        HStack(spacing: 7) {
+          ProgressView().controlSize(.mini)
+          Text("Reading the sound…").foregroundStyle(Theme.textSecondary)
+        }
+        .padding(.trailing, 10)
+        .transition(.opacity)
+      }
       Button("Fit") { fit() }
         .buttonStyle(TileButtonStyle())
         .help("Show the whole video")
@@ -205,7 +214,8 @@ struct SubtitleTimeline: View {
   /// The sound: for each point of the width, the loudest moment it covers.
   private func drawSound(in context: inout GraphicsContext, rect: CGRect) {
     let peaks = editor.peaks
-    guard !peaks.isEmpty else { return }
+    let loudest = editor.loudest
+    guard !peaks.isEmpty, loudest > 0 else { return }
     let perPoint = SubtitleEditor.peakRate / scale
     var path = Path()
     var column: CGFloat = 0
@@ -214,7 +224,7 @@ struct SubtitleTimeline: View {
       let last = min(peaks.count, max(first + 1, Int(Double(first) + perPoint.rounded(.up))))
       if first >= peaks.count { break }
       if first >= 0, let peak = peaks[first..<last].max() {
-        let tall = max(1, CGFloat(peak) * rect.height)
+        let tall = max(1, CGFloat(peak / loudest) * rect.height)
         path.addRect(CGRect(x: column, y: rect.midY - tall / 2, width: 1, height: tall))
       }
       column += 1

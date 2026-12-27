@@ -55,7 +55,10 @@ public final class SubtitleRenderer: @unchecked Sendable {
     var result = picture
 
     if style.background != .none {
-      let radius = min(box.width, box.height) / 2 * min(max(style.cornerRadius, 0), 1)
+      // A band runs from one edge of the picture to the other: it has no corners to round.
+      let radius =
+        style.background == .band
+        ? 0 : min(box.width, box.height) / 2 * min(max(style.cornerRadius, 0), 1)
       let sigma = max(0, style.backgroundBlur) * frame.height * 0.03
       if sigma > 0.5 {
         // Only what is behind the background is blurred, with enough around it to blur from.

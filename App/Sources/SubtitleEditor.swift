@@ -48,8 +48,11 @@ final class SubtitleEditor {
   /// taken back, to make them again.
   private(set) var undone: [[SubtitleCue]] = []
   private(set) var redone: [[SubtitleCue]] = []
-  /// How loud the video is, `peakRate` values a second, from 0 to 1. Empty until it is read.
+  /// How loud the video is, `peakRate` values a second, up to `loudest`. It grows while the
+  /// sound is being read, which takes a while for a long video.
   private(set) var peaks: [Float] = []
+  private(set) var loudest: Float = 0
+  private(set) var isReadingSound = false
   nonisolated static let peakRate = 50.0
   /// Where the words start and end, in order: the ends of a subtitle are drawn to them.
   private(set) var wordTimes: [Double] = []
@@ -423,28 +426,40 @@ final class SubtitleEditor {
   private func listen(to url: URL) {
     listening?.cancel()
     peaks = []
+    loudest = 0
+    isReadingSound = true
     listening = Task {
-      let found = await Task.detached(priority: .utility) { () -> [Float] in
-        guard let reader = try? await AudioFileReader.open(url) else { return [] }
+      await Task.detached(priority: .utility) { [weak self] in
+        guard let reader = try? await AudioFileReader.open(url) else { return }
         let size = Int(AudioFileReader.sampleRate / Self.peakRate)
-        var peaks: [Float] = []
-        var (loudest, counted) = (Float(0), 0)
+        var read: [Float] = []
+        var (peak, counted) = (Float(0), 0)
         while !Task.isCancelled, let block = try? reader.nextBlock() {
           for sample in block {
-            loudest = max(loudest, abs(sample))
+            peak = max(peak, abs(sample))
             counted += 1
             if counted == size {
-              peaks.append(loudest)
-              (loudest, counted) = (0, 0)
+              read.append(peak)
+              (peak, counted) = (0, 0)
             }
           }
+          // Shown as it comes, half a minute of sound at a time.
+          if read.count >= Int(Self.peakRate) * 30 {
+            let part = read
+            read = []
+            await self?.hear(part)
+          }
         }
-        // A quiet video still shows its shape.
-        let top = peaks.max() ?? 0
-        return top > 0 ? peaks.map { $0 / top } : peaks
+        if !Task.isCancelled { await self?.hear(read) }
       }.value
-      if !Task.isCancelled { peaks = found }
+      if !Task.isCancelled { isReadingSound = false }
     }
+  }
+
+  private func hear(_ part: [Float]) {
+    peaks.append(contentsOf: part)
+    // A quiet video still shows its shape: the loudest moment fills the height.
+    loudest = max(loudest, part.max() ?? 0)
   }
 
   // MARK: Keeping

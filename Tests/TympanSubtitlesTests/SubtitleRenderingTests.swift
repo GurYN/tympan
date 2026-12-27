@@ -52,6 +52,20 @@ import TympanCore
     #expect(color(of: after, x: 3, y: 170)[0] < 140)
   }
 
+  @Test func aBandHasNoRoundedCorners() {
+    var rounded = band
+    // The rounding set for a box does not follow to the band.
+    rounded.style.cornerRadius = 1
+    let image = SubtitleRenderer(rounded).image(over: grey, at: 1.5)
+    #expect(color(of: image, x: 0, y: 179).allSatisfy { $0 > 240 })
+    #expect(color(of: image, x: 319, y: 179).allSatisfy { $0 > 240 })
+
+    rounded.style.background = .box
+    rounded.style.x = 0
+    let box = SubtitleRenderer(rounded).image(over: grey, at: 1.5)
+    #expect(color(of: box, x: 0, y: 179)[0] < 140)
+  }
+
   @Test func theNextPictureShowsWhatWasChanged() {
     let renderer = SubtitleRenderer(band)
     var moved = band
