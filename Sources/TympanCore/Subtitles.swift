@@ -127,6 +127,24 @@ public struct SubtitleStyle: Codable, Sendable, Equatable {
   }
 }
 
+/// What is changed in the picture of the video itself, under its subtitles. Each goes from
+/// -1 to 1, and 0 leaves the picture as it is.
+public struct PictureAdjustment: Codable, Sendable, Equatable {
+  public var brightness = 0.0
+  public var contrast = 0.0
+  /// How vivid the colors are: -1 leaves only grays.
+  public var saturation = 0.0
+
+  public init() {}
+
+  public init(from decoder: any Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    brightness = try values.decodeIfPresent(Double.self, forKey: .brightness) ?? 0
+    contrast = try values.decodeIfPresent(Double.self, forKey: .contrast) ?? 0
+    saturation = try values.decodeIfPresent(Double.self, forKey: .saturation) ?? 0
+  }
+}
+
 /// The subtitles of a video and their look, as the editor keeps them with a history entry.
 public struct SubtitleDocument: Codable, Sendable, Equatable {
   /// In the order they are shown.
@@ -142,6 +160,8 @@ public struct SubtitleDocument: Codable, Sendable, Equatable {
   /// The colors chosen for the speakers of the transcript, by number; the others have the
   /// color of their turn.
   public var speakerColors: [Int: SubtitleColor] = [:]
+  /// The brightness, contrast and colors of the video under the subtitles.
+  public var picture = PictureAdjustment()
 
   public init(cues: [SubtitleCue], style: SubtitleStyle = SubtitleStyle()) {
     self.cues = cues
@@ -158,6 +178,8 @@ public struct SubtitleDocument: Codable, Sendable, Equatable {
     speakerNames = try values.decodeIfPresent([Int: String].self, forKey: .speakerNames) ?? [:]
     speakerColors =
       try values.decodeIfPresent([Int: SubtitleColor].self, forKey: .speakerColors) ?? [:]
+    picture =
+      try values.decodeIfPresent(PictureAdjustment.self, forKey: .picture) ?? PictureAdjustment()
   }
 
   /// The color of a speaker: the one chosen for them, or the one of their turn.

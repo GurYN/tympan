@@ -175,6 +175,7 @@ import Testing
     #expect(document.others.isEmpty)
     #expect(document.speakerNames.isEmpty)
     #expect(document.speakerColors.isEmpty)
+    #expect(document.picture == PictureAdjustment())
   }
 
   @Test func aDocumentComesBackAsItWasKept() throws {

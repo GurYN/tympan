@@ -90,7 +90,8 @@ struct SubtitleEditorView: View {
   private func stylePanel(_ editor: SubtitleEditor) -> SubtitleStylePanel {
     let reset: (() -> Void)? = editor.hasStartingLook ? nil : { editor.resetStyle() }
     return SubtitleStylePanel(
-      style: Bindable(editor).document.style, speakers: editor.speakers,
+      style: Bindable(editor).document.style, picture: Bindable(editor).document.picture,
+      speakers: editor.speakers,
       name: { editor.name(of: $0) },
       color: { Color(editor.document.color(of: $0)) },
       setColor: { editor.setColor($1, of: $0) },
@@ -477,6 +478,8 @@ extension Color {
 /// The settings of the subtitles' look.
 private struct SubtitleStylePanel: View {
   @Binding var style: SubtitleStyle
+  /// The brightness, contrast and colors of the video itself.
+  @Binding var picture: PictureAdjustment
   /// The speakers of the transcript; empty when they were not told apart.
   let speakers: [Int]
   let name: (Int) -> String
@@ -573,10 +576,19 @@ private struct SubtitleStylePanel: View {
           slider("Across", $style.x, in: 0...1)
           slider("Down", $style.y, in: 0...1)
         }
+        section("Picture") {
+          slider("Brightness", $picture.brightness, in: -1...1)
+          slider("Contrast", $picture.contrast, in: -1...1)
+          slider("Saturation", $picture.saturation, in: -1...1)
+          Button("Reset the Picture") { picture = PictureAdjustment() }
+            .buttonStyle(TileButtonStyle())
+            .disabled(picture == PictureAdjustment())
+            .help("Show the video as it is")
+        }
         Button("Reset the Look") { reset?() }
           .buttonStyle(TileButtonStyle())
           .disabled(reset == nil)
-          .help("Bring back the look subtitles start with")
+          .help("Bring back the look subtitles start with; the picture is left as it is set")
       }
       .padding(16)
     }

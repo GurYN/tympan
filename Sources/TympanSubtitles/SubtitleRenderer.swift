@@ -42,6 +42,7 @@ public final class SubtitleRenderer: @unchecked Sendable {
     let document = lock.withLock { self.document }
     let frame = picture.extent
     guard !frame.isInfinite, !frame.isEmpty else { return picture }
+    let picture = Self.adjusted(picture, by: document.picture)
     guard let cue = document.cue(at: time) else { return Self.drawn(picture) }
     let written = document.written(cue)
     guard !written.isEmpty else { return Self.drawn(picture) }
@@ -90,6 +91,19 @@ public final class SubtitleRenderer: @unchecked Sendable {
         translationX: (left - text.margin).rounded(),
         y: (box.minY + padding - text.margin).rounded()))
     return placed.composited(over: result).cropped(to: frame)
+  }
+
+  /// The picture brighter or darker, with more or less contrast and color. The subtitles are
+  /// drawn over it afterwards and keep their own colors.
+  private static func adjusted(_ picture: CIImage, by adjustment: PictureAdjustment) -> CIImage {
+    guard adjustment != PictureAdjustment() else { return picture }
+    let amount = { (value: Double) in min(max(value, -1), 1) }
+    let filter = CIFilter.colorControls()
+    filter.inputImage = picture
+    filter.brightness = Float(amount(adjustment.brightness) * 0.25)
+    filter.contrast = Float(1 + amount(adjustment.contrast) * 0.5)
+    filter.saturation = Float(1 + amount(adjustment.saturation))
+    return filter.outputImage?.cropped(to: picture.extent) ?? picture
   }
 
   /// A picture without a subtitle, drawn all the same. Given back as it came, it is passed on

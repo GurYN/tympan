@@ -52,6 +52,23 @@ import TympanCore
     #expect(color(of: after, x: 3, y: 170)[0] < 140)
   }
 
+  @Test func thePictureIsAdjustedUnderTheSubtitlesAndBetweenThem() {
+    var document = band
+    document.picture.brightness = 1
+    let renderer = SubtitleRenderer(document)
+    // Brighter with a subtitle and without one; the band keeps its own white.
+    let during = renderer.image(over: grey, at: 1.5)
+    #expect(color(of: during, x: 160, y: 20)[0] > 160)
+    #expect(color(of: during, x: 3, y: 170).allSatisfy { $0 > 240 })
+    #expect(color(of: renderer.image(over: grey, at: 5), x: 160, y: 20)[0] > 160)
+
+    document.picture = PictureAdjustment()
+    document.picture.saturation = -1
+    let red = CIImage(color: CIColor(red: 1, green: 0, blue: 0)).cropped(to: grey.extent)
+    let gray = color(of: SubtitleRenderer(document).image(over: red, at: 5), x: 160, y: 20)
+    #expect(abs(Int(gray[0]) - Int(gray[1])) < 3 && abs(Int(gray[1]) - Int(gray[2])) < 3)
+  }
+
   @Test func aBandHasNoRoundedCorners() {
     var rounded = band
     // The rounding set for a box does not follow to the band.
