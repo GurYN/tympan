@@ -10,6 +10,7 @@ let package = Package(
     .library(name: "TympanEngine", targets: ["TympanEngine"]),
     .library(name: "TympanHistory", targets: ["TympanHistory"]),
     .library(name: "TympanDiarization", targets: ["TympanDiarization"]),
+    .library(name: "TympanSubtitles", targets: ["TympanSubtitles"]),
     .executable(name: "tympan", targets: ["tympan"]),
   ],
   dependencies: [
@@ -46,6 +47,7 @@ let package = Package(
         .product(name: "FluidAudio", package: "FluidAudio"),
       ]
     ),
+    .target(name: "TympanSubtitles", dependencies: ["TympanCore"]),
     .executableTarget(
       name: "tympan",
       dependencies: [
@@ -58,6 +60,7 @@ let package = Package(
     ),
     .testTarget(name: "TympanCoreTests", dependencies: ["TympanCore"]),
     .testTarget(name: "TympanAudioTests", dependencies: ["TympanAudio"]),
+    .testTarget(name: "TympanSubtitlesTests", dependencies: ["TympanCore", "TympanSubtitles"]),
     .testTarget(name: "TympanHistoryTests", dependencies: ["TympanCore", "TympanHistory"]),
     .testTarget(
       name: "TympanEngineTests",

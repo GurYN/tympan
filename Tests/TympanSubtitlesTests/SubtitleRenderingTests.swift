@@ -1,0 +1,165 @@
+import AVFoundation
+import CoreImage
+import Foundation
+import Testing
+import TympanCore
+
+@testable import TympanSubtitles
+
+@Suite struct SubtitleRenderingTests {
+  private let size = CGSize(width: 320, height: 180)
+
+  /// The color of one point of a picture, from its top left corner, each part from 0 to 255.
+  private func color(of image: CIImage, x: Int, y: Int) -> [UInt8] {
+    var pixel = [UInt8](repeating: 0, count: 4)
+    CIContext().render(
+      image, toBitmap: &pixel, rowBytes: 4,
+      bounds: CGRect(x: x, y: Int(image.extent.height) - 1 - y, width: 1, height: 1),
+      format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+    return pixel
+  }
+
+  private var grey: CIImage {
+    CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(
+      to: CGRect(origin: .zero, size: size))
+  }
+
+  /// A white band at the bottom, with black text.
+  private var band: SubtitleDocument {
+    var document = SubtitleDocument(cues: [SubtitleCue(text: "Hello", start: 1, end: 2)])
+    document.style.background = .band
+    document.style.backgroundColor = .white
+    document.style.backgroundOpacity = 1
+    document.style.textColor = .black
+    document.style.fontSize = 0.2
+    document.style.y = 1
+    return document
+  }
+
+  @Test func theSubtitleIsDrawnWhileItLastsAndNowhereElse() {
+    let renderer = SubtitleRenderer(band)
+
+    let during = renderer.image(over: grey, at: 1.5)
+    #expect(during.extent == grey.extent)
+    // The band is white at its left end, and the picture above it is untouched.
+    #expect(color(of: during, x: 3, y: 170).allSatisfy { $0 > 240 })
+    #expect(color(of: during, x: 160, y: 20)[0] < 140)
+    // Somewhere in the middle of the band, the letters are dark.
+    let darkest = (100..<220).map { color(of: during, x: $0, y: 158)[0] }.min() ?? 255
+    #expect(darkest < 80)
+
+    let after = renderer.image(over: grey, at: 2.5)
+    #expect(color(of: after, x: 3, y: 170)[0] < 140)
+  }
+
+  @Test func theNextPictureShowsWhatWasChanged() {
+    let renderer = SubtitleRenderer(band)
+    var moved = band
+    moved.style.y = 0
+    renderer.update(moved)
+
+    let image = renderer.image(over: grey, at: 1.5)
+    #expect(color(of: image, x: 3, y: 10).allSatisfy { $0 > 240 })
+    #expect(color(of: image, x: 3, y: 170)[0] < 140)
+  }
+
+  @Test func theBackgroundStaysInThePictureWhereverItIsPut() {
+    var style = SubtitleStyle()
+    let frame = CGRect(origin: .zero, size: size)
+    for (x, y) in [(0.0, 0.0), (1.0, 1.0), (0.5, 0.92), (-3.0, 7.0)] {
+      style.x = x
+      style.y = y
+      let box = SubtitleRenderer.box(for: CGSize(width: 100, height: 20), style: style, in: frame)
+      #expect(frame.contains(box))
+    }
+    style.x = 1
+    style.y = 1
+    let corner = SubtitleRenderer.box(for: CGSize(width: 100, height: 20), style: style, in: frame)
+    // A picture is drawn from its bottom up: the bottom is 0.
+    #expect(corner.maxX == 320)
+    #expect(corner.minY == 0)
+  }
+
+  /// A second of grey video, ten pictures of it.
+  private func video(at url: URL) async throws {
+    let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+    let input = AVAssetWriterInput(
+      mediaType: .video,
+      outputSettings: [
+        AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: Int(size.width),
+        AVVideoHeightKey: Int(size.height),
+      ])
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+      assetWriterInput: input,
+      sourcePixelBufferAttributes: [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+        kCVPixelBufferWidthKey as String: Int(size.width),
+        kCVPixelBufferHeightKey as String: Int(size.height),
+      ])
+    writer.add(input)
+    #expect(writer.startWriting())
+    writer.startSession(atSourceTime: .zero)
+    for index in 0..<10 {
+      while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
+      var buffer: CVPixelBuffer?
+      CVPixelBufferPoolCreatePixelBuffer(nil, try #require(adaptor.pixelBufferPool), &buffer)
+      let picture = try #require(buffer)
+      CVPixelBufferLockBaseAddress(picture, [])
+      memset(
+        CVPixelBufferGetBaseAddress(picture), 128,
+        CVPixelBufferGetBytesPerRow(picture) * CVPixelBufferGetHeight(picture))
+      CVPixelBufferUnlockBaseAddress(picture, [])
+      #expect(
+        adaptor.append(picture, withPresentationTime: CMTime(value: Int64(index), timescale: 10)))
+    }
+    input.markAsFinished()
+    await writer.finishWriting()
+    #expect(writer.status == .completed)
+  }
+
+  @Test func theExportedVideoHasItsSubtitlesInThePicture() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "tympan-subtitles-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let source = folder.appendingPathComponent("source.mp4")
+    let result = folder.appendingPathComponent("result.mp4")
+    try await video(at: source)
+
+    var document = band
+    document.cues = [SubtitleCue(text: "Hello", start: 0, end: 0.5)]
+    try await SubtitleExporter.export(AVURLAsset(url: source), subtitles: document, to: result)
+
+    let exported = AVURLAsset(url: result)
+    let track = try #require(try await exported.loadTracks(withMediaType: .video).first)
+    #expect(try await track.load(.naturalSize) == size)
+    let generator = AVAssetImageGenerator(asset: exported)
+    generator.requestedTimeToleranceBefore = .zero
+    generator.requestedTimeToleranceAfter = .zero
+    let during = CIImage(
+      cgImage: try await generator.image(at: CMTime(value: 2, timescale: 10)).image)
+    let after = CIImage(
+      cgImage: try await generator.image(at: CMTime(value: 8, timescale: 10)).image)
+    #expect(color(of: during, x: 3, y: 170).allSatisfy { $0 > 215 })
+    #expect(color(of: during, x: 160, y: 20)[0] < 150)
+    #expect(color(of: after, x: 3, y: 170)[0] < 150)
+  }
+
+  @Test func aFileWithoutAPictureIsRefused() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "tympan-subtitles-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let sound = folder.appendingPathComponent("sound.wav")
+    let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+    let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1600))
+    buffer.frameLength = 1600
+    try AVAudioFile(forWriting: sound, settings: format.settings).write(from: buffer)
+
+    await #expect(throws: SubtitleExportError.noPicture) {
+      try await SubtitleExporter.export(
+        AVURLAsset(url: sound), subtitles: band,
+        to: folder.appendingPathComponent("result.mp4"))
+    }
+  }
+}
