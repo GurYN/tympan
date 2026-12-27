@@ -21,14 +21,26 @@ public enum SubtitleExporter {
   public static func composition(for asset: AVAsset, renderer: SubtitleRenderer) async throws
     -> AVVideoComposition
   {
-    guard try await !asset.loadTracks(withMediaType: .video).isEmpty else {
+    guard let track = try await asset.loadTracks(withMediaType: .video).first else {
       throw SubtitleExportError.noPicture
     }
-    return try await AVMutableVideoComposition.videoComposition(with: asset) { request in
+    let composition = try await AVMutableVideoComposition.videoComposition(with: asset) {
+      request in
       request.finish(
         with: renderer.image(over: request.sourceImage, at: request.compositionTime.seconds),
         context: nil)
     }
+    // A video that does not say what its colors are is taken for an ordinary one. Left
+    // unsaid, a picture with a subtitle and one without are not shown in the same colors.
+    let says = try await track.load(.formatDescriptions).contains {
+      $0.extensions[.colorPrimaries] != nil
+    }
+    if !says {
+      composition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+      composition.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
+      composition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+    }
+    return composition
   }
 
   /// Writes the video to `url` as an MP4 file, at the size of the original and with its
