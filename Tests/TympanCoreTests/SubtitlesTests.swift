@@ -20,6 +20,40 @@ import Testing
     #expect(document.cues.map(\.speaker) == [1, 2])
   }
 
+  @Test func aLongSentenceIsSharedOutWithoutLeavingAWordAlone() {
+    let text =
+      "First, we will look at the dashboard, which gives you a summary of your sales for "
+      + "the week, the month and the year, and then we will see how to export the figures "
+      + "to a spreadsheet without leaving the application."
+    let words = text.split(separator: " ").enumerated().map { index, word in
+      Word(text: String(word), start: Double(index) * 0.3, end: Double(index) * 0.3 + 0.25)
+    }
+    let document = SubtitleDocument(transcript: Transcript(text: text, words: words))
+
+    #expect(
+      document.cues.map(\.text) == [
+        "First, we will look at the dashboard,",
+        "which gives you a summary of your sales for the week, the month and the year,",
+        "and then we will see how to export the figures",
+        "to a spreadsheet without leaving the application.",
+      ])
+    #expect(document.cues.allSatisfy { $0.text.count <= 84 })
+    // Nothing is lost, and each subtitle starts where the one before ends or later.
+    #expect(document.cues.map(\.text).joined(separator: " ") == text)
+    #expect(zip(document.cues, document.cues.dropFirst()).allSatisfy { $0.end <= $1.start })
+  }
+
+  @Test func speechWithoutPunctuationIsCutIntoSubtitlesThatFit() {
+    let words = (0..<60).map { Word(text: "word\($0)", start: Double($0), end: Double($0) + 0.5) }
+    // A second apart is a silence: closer, so that it is one long sentence.
+    let close = words.map { Word(text: $0.text, start: $0.start / 4, end: $0.start / 4 + 0.2) }
+    let document = SubtitleDocument(transcript: Transcript(text: "", words: close))
+
+    #expect(document.cues.count > 1)
+    #expect(document.cues.allSatisfy { $0.text.count <= 84 })
+    #expect(document.cues.flatMap { $0.text.split(separator: " ") }.count == 60)
+  }
+
   @Test func aSentenceTooLongForOneSubtitleIsCutAfterAComma() {
     let text =
       "First we will look at the dashboard, which gives you a summary of your sales for "

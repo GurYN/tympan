@@ -115,15 +115,74 @@ public struct SubtitleDocument: Codable, Sendable, Equatable {
   }
 
   /// The subtitles a transcript starts with: two lines at most, cut at the ends of sentences,
-  /// at silences and where the speaker changes. A sentence too long for one subtitle is cut
-  /// after a comma where it has one.
+  /// at silences and where the speaker changes. A sentence too long for one subtitle is
+  /// shared out between several of about the same length.
   public init(transcript: Transcript, style: SubtitleStyle = SubtitleStyle()) {
+    let words = transcript.words
+    // Whole sentences first, however long.
     var limits = SubtitleSegmenter.Limits()
-    limits.breaksAtClause = true
-    self.init(
-      cues: SubtitleSegmenter.segments(from: transcript.words, limits: limits).map {
-        SubtitleCue(text: $0.text, start: $0.start, end: $0.end, speaker: $0.speaker)
-      }, style: style)
+    limits.maxCharacters = .max
+    limits.maxDuration = .infinity
+    var cues: [SubtitleCue] = []
+    for sentence in SubtitleSegmenter.ranges(of: words, limits: limits) {
+      for piece in Self.shared(Array(words[sentence]), maxCharacters: 84) {
+        let said = words[
+          (sentence.lowerBound + piece.lowerBound)..<(sentence.lowerBound + piece.upperBound)]
+        guard let first = said.first, let last = said.last else { continue }
+        cues.append(
+          SubtitleCue(
+            text: said.map(\.text).joined(separator: " "), start: first.start,
+            end: max(last.end, first.start), speaker: first.speaker))
+      }
+    }
+    // A subtitle never runs into the next one.
+    for index in cues.indices.dropLast() where cues[index].end > cues[index + 1].start {
+      cues[index].end = max(cues[index].start, cues[index + 1].start)
+    }
+    self.init(cues: cues, style: style)
+  }
+
+  /// Shares the words of a sentence out between as few subtitles as hold them, each of
+  /// `maxCharacters` at most and all about as long, cut after a comma rather than in the
+  /// middle of a clause: no subtitle is left with the last word alone.
+  static func shared(_ words: [Word], maxCharacters: Int) -> [Range<Int>] {
+    // Where each word ends in the sentence, in characters.
+    var ends: [Int] = []
+    for word in words { ends.append((ends.last.map { $0 + 1 } ?? 0) + word.text.count) }
+    guard let total = ends.last, total > maxCharacters, words.count > 1 else {
+      return words.isEmpty ? [] : [0..<words.count]
+    }
+    var pieces = (total + maxCharacters - 1) / maxCharacters
+    while pieces < words.count {
+      var cuts: [Int] = []
+      for piece in 1..<pieces {
+        let target = total * piece / pieces
+        let from = (cuts.last ?? 0)
+        // A cut after a comma is worth being a little further from the even share.
+        let best = (from..<words.count - 1).min { one, other in
+          score(ends[one], words[one], target, maxCharacters)
+            < score(ends[other], words[other], target, maxCharacters)
+        }
+        guard let best else { break }
+        cuts.append(best + 1)
+      }
+      let bounds = [0] + cuts + [words.count]
+      let ranges = zip(bounds, bounds.dropFirst()).map { $0..<$1 }
+      let fits = ranges.allSatisfy { range in
+        range.isEmpty
+          || ends[range.upperBound - 1]
+            - (range.lowerBound > 0 ? ends[range.lowerBound - 1] + 1 : 0)
+            <= maxCharacters
+      }
+      if fits, cuts.count == pieces - 1 { return ranges.filter { !$0.isEmpty } }
+      pieces += 1
+    }
+    return words.indices.map { $0..<$0 + 1 }
+  }
+
+  private static func score(_ end: Int, _ word: Word, _ target: Int, _ maxCharacters: Int) -> Int {
+    let endsClause = word.text.last.map(",;:".contains) ?? false
+    return abs(end - target) - (endsClause ? maxCharacters / 3 : 0)
   }
 
   /// The subtitle on screen at `time`, if there is one.
