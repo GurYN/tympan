@@ -16,6 +16,39 @@ import TympanCore
     Date(timeIntervalSince1970: 1_800_000_000 + Double(offset) * 86_400)
   }
 
+  @Test func theLocationOfTheFileIsKeptAndCanBeReplaced() throws {
+    let store = try HistoryStore()
+    let id = try store.add(
+      source: .file, sourceName: "talk.mp4", duration: 2, transcript: transcript("Good day."),
+      sourceFile: Data([1, 2, 3]))
+    let dictation = try store.add(
+      source: .dictation, duration: 2, transcript: transcript("Good day."))
+
+    #expect(try store.entry(id: id)?.sourceFile == Data([1, 2, 3]))
+    #expect(try store.entry(id: dictation)?.sourceFile == nil)
+
+    try store.setSourceFile(id: id, to: Data([4]))
+    #expect(try store.entry(id: id)?.sourceFile == Data([4]))
+  }
+
+  @Test func subtitlesAreKeptWithTheirEntryAndGoWithIt() throws {
+    let store = try HistoryStore()
+    let id = try store.add(source: .file, duration: 2, transcript: transcript("Good day."))
+    #expect(try store.subtitles(id: id) == nil)
+
+    var document = SubtitleDocument(cues: [SubtitleCue(text: "Good day.", start: 0, end: 1.5)])
+    try store.saveSubtitles(id: id, document)
+    document.style.fontSize = 0.08
+    try store.saveSubtitles(id: id, document)
+    #expect(try store.subtitles(id: id) == document)
+
+    try store.delete(id: id)
+    #expect(try store.subtitles(id: id) == nil)
+    // Kept for an entry that is gone: nothing happens.
+    try store.saveSubtitles(id: id, document)
+    #expect(try store.subtitles(id: id) == nil)
+  }
+
   @Test func aTranslationIsKeptByLanguageAndGoesWithItsEntry() throws {
     let store = try HistoryStore()
     let id = try store.add(source: .dictation, duration: 2, transcript: transcript("Good day."))

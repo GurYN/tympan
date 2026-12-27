@@ -35,6 +35,9 @@ public struct HistoryEntry: Identifiable, Sendable, Equatable {
   /// Its translations, by language identifier ("fr"): the translation of each sentence, by
   /// the sentence's text.
   public var translations: [String: [String: String]] = [:]
+  /// Where the file that was transcribed is, as a bookmark: it still finds a file that was
+  /// moved or renamed. Nil for what did not come from a file.
+  public var sourceFile: Data?
 }
 
 public enum HistoryError: Error, Equatable, CustomStringConvertible {
@@ -174,7 +177,59 @@ public final class HistoryStore: Sendable {
           END;
           """)
     }
+    migrator.registerMigration("v5") { db in
+      try db.execute(
+        sql: """
+          -- Where the transcribed file is, as a bookmark, to open its video again.
+          ALTER TABLE entry ADD COLUMN sourceFile BLOB;
+
+          -- The subtitles laid over the video of an entry and their look, as JSON.
+          CREATE TABLE subtitles (
+            entry INTEGER PRIMARY KEY REFERENCES entry(id) ON DELETE CASCADE,
+            document TEXT NOT NULL
+          );
+          """)
+    }
     return migrator
+  }
+
+  /// Keeps where the file of an entry is, in place of an earlier location.
+  public func setSourceFile(id: Int64, to bookmark: Data?) throws(HistoryError) {
+    try perform { database in
+      try database.write { db in
+        try db.execute(
+          sql: "UPDATE entry SET sourceFile = ? WHERE id = ?", arguments: [bookmark, id])
+      }
+    }
+  }
+
+  /// Keeps the subtitles of an entry, in place of earlier ones.
+  public func saveSubtitles(id: Int64, _ document: SubtitleDocument) throws(HistoryError) {
+    try perform { database in
+      let json = String(decoding: try JSONEncoder().encode(document), as: UTF8.self)
+      try database.write { db in
+        try db.execute(
+          // Nothing is kept for an entry that was deleted meanwhile.
+          sql: """
+            INSERT OR REPLACE INTO subtitles (entry, document)
+            SELECT ?, ? WHERE EXISTS (SELECT 1 FROM entry WHERE id = ?)
+            """,
+          arguments: [id, json, id])
+      }
+    }
+  }
+
+  /// The subtitles kept for an entry; nil when it has none, or none that can be read.
+  public func subtitles(id: Int64) throws(HistoryError) -> SubtitleDocument? {
+    try perform { database in
+      try database.read { db in
+        guard
+          let json = try String.fetchOne(
+            db, sql: "SELECT document FROM subtitles WHERE entry = ?", arguments: [id])
+        else { return nil }
+        return try? JSONDecoder().decode(SubtitleDocument.self, from: Data(json.utf8))
+      }
+    }
   }
 
   /// Keeps the translation of an entry into a language, in place of an earlier one.
@@ -239,7 +294,7 @@ public final class HistoryStore: Sendable {
   @discardableResult
   public func add(
     date: Date = .now, source: HistorySource, sourceName: String = "", duration: Double,
-    transcript: Transcript
+    transcript: Transcript, sourceFile: Data? = nil
   ) throws(HistoryError) -> Int64 {
     try perform { database in
       let words = try JSONEncoder().encode(transcript.words)
@@ -247,11 +302,13 @@ public final class HistoryStore: Sendable {
       return try database.write { db in
         try db.execute(
           sql: """
-            INSERT INTO entry (date, source, sourceName, duration, text, words, speakers)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO entry
+              (date, source, sourceName, duration, text, words, speakers, sourceFile)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
           arguments: [
             date, source.rawValue, sourceName, duration, transcript.text, words, speakers,
+            sourceFile,
           ])
         return db.lastInsertedRowID
       }
@@ -357,7 +414,7 @@ public final class HistoryStore: Sendable {
           source: HistorySource(rawValue: row["source"]) ?? .file,
           sourceName: row["sourceName"], duration: row["duration"],
           transcript: Transcript(text: row["text"], words: words, speakerNames: names),
-          translations: translations)
+          translations: translations, sourceFile: row["sourceFile"])
       }
     }
   }
