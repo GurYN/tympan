@@ -105,6 +105,9 @@ struct ExportMenu: View {
   let suggestedName: String
   /// The translation shown: the export is then offered in either language.
   var translation: ExportedTranslation?
+  /// Opens the subtitle editor, for a transcribed file: a video with its subtitles in the
+  /// picture is made there.
+  var subtitleVideo: (() -> Void)?
 
   var body: some View {
     Menu {
@@ -120,6 +123,10 @@ struct ExportMenu: View {
         }
       } else {
         original
+      }
+      if let subtitleVideo {
+        Divider()
+        Button("Video with Subtitles…", action: subtitleVideo)
       }
     } label: {
       Label("Export", systemImage: "square.and.arrow.up")

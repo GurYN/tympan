@@ -26,6 +26,8 @@ struct LibraryView: View {
   /// The language shown under the transcript, when the entry is kept in one.
   @State private var shownLanguage: String?
   @State private var isOnScreen = false
+  /// True when the entry shown is a transcribed video: its subtitles can be put on it.
+  @State private var hasVideo = false
   /// The title being typed, if any. It lives here, not in the title's own view, so that
   /// choosing another entry keeps what was typed, under the entry it was typed for.
   @State private var renaming: Renaming?
@@ -81,7 +83,7 @@ struct LibraryView: View {
     .background(ThemedWindow())
     .windowVisibility($isOnScreen)
     .preferredColorScheme(.dark)
-    // Wide enough for every button above a transcript, Subtitles and Speakers included.
+    // Wide enough for every button above a transcript, Subtitle Video and Speakers included.
     .frame(minWidth: 960, minHeight: 500)
     .overlay {
       if isDropTargeted {
@@ -111,9 +113,11 @@ struct LibraryView: View {
       guard case .entry(let id) = files.selection else {
         entry = nil
         entrySegments = []
+        hasVideo = false
         return
       }
       entry = history.entry(id: id)
+      hasVideo = entry.map(history.isVideo) ?? false
       entrySegments = entry.map { SegmentList.segments(of: $0.transcript).0 } ?? []
       // Deleted, or purged by the retention.
       if entry == nil { files.selection = nil }
@@ -378,7 +382,12 @@ struct LibraryView: View {
 
       ExportMenu(
         transcript: shownTranscript?.transcript, suggestedName: shownTranscript?.name ?? "",
-        translation: exportedTranslation)
+        translation: exportedTranslation,
+        // Any transcribed file: one that is only sound is asked for its video.
+        subtitleVideo: entry.flatMap { entry in
+          entry.source == .file && !entry.transcript.words.isEmpty
+            ? { openSubtitles(of: entry) } : nil
+        })
 
       TranslateMenu(
         translator: translator,
@@ -398,21 +407,15 @@ struct LibraryView: View {
           self.shownLanguage = nil
         })
 
-      // Only a transcribed file can have a video.
-      if let entry, entry.source == .file, !entry.transcript.words.isEmpty {
+      if let entry, hasVideo, !entry.transcript.words.isEmpty {
         Button {
-          // The subtitles open in the language the transcript is shown in.
-          if let shownLanguage, !shownLines.isEmpty {
-            model.subtitleLanguages[entry.id] = shownLanguage
-          }
-          openWindow(id: WindowID.subtitles, value: entry.id)
-          WindowPresenter.bringForward()
+          openSubtitles(of: entry)
         } label: {
-          Label("Subtitles", systemImage: "captions.bubble")
+          Label("Subtitle Video", systemImage: "film")
             .fixedSize()
         }
-        .buttonStyle(TileButtonStyle())
-        .help("Put subtitles on the video and export it")
+        .buttonStyle(TileButtonStyle(tint: Theme.accent))
+        .help("Open the video in the subtitle editor, and export it with its subtitles")
       }
 
       if let entry, !entry.transcript.speakers.isEmpty {
@@ -451,6 +454,15 @@ struct LibraryView: View {
     }
     .padding(.horizontal, 16)
     .frame(height: 52)
+  }
+
+  /// Opens the subtitle editor of an entry, in the language the transcript is shown in.
+  private func openSubtitles(of entry: HistoryEntry) {
+    if let shownLanguage, !shownLines.isEmpty {
+      model.subtitleLanguages[entry.id] = shownLanguage
+    }
+    openWindow(id: WindowID.subtitles, value: entry.id)
+    WindowPresenter.bringForward()
   }
 
   /// The sentences of the entry in the language shown: the ones kept, and the ones that are

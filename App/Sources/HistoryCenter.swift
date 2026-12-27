@@ -99,6 +99,14 @@ final class HistoryCenter {
     return url
   }
 
+  /// True when the file of an entry is a video, going by its name: the file as it is called
+  /// now, or, for one transcribed before Tympan kept its location, as it was called then.
+  func isVideo(_ entry: HistoryEntry) -> Bool {
+    guard entry.source == .file else { return false }
+    let name = sourceFile(of: entry)?.lastPathComponent ?? entry.sourceName
+    return ["mp4", "mov", "m4v"].contains((name as NSString).pathExtension.lowercased())
+  }
+
   func setSourceFile(_ url: URL, of id: Int64) {
     run { try $0.setSourceFile(id: id, to: Self.bookmark(of: url)) }
   }
