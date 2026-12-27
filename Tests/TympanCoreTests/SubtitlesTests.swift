@@ -160,6 +160,12 @@ import Testing
     #expect(document.textColor(of: document.cues[0]) == SubtitleStyle.color(of: 1))
     #expect(document.textColor(of: document.cues[2]) == SubtitleStyle.color(of: 2))
     #expect(document.textColor(of: document.cues[3]) == .white)
+
+    // A color chosen for a speaker takes the place of the one of their turn.
+    let red = SubtitleColor(red: 1, green: 0, blue: 0)
+    document.speakerColors[2] = red
+    #expect(document.textColor(of: document.cues[2]) == red)
+    #expect(document.textColor(of: document.cues[0]) == SubtitleStyle.color(of: 1))
   }
 
   @Test func subtitlesKeptByAnEarlierVersionAreAsItWasSaid() throws {
@@ -168,6 +174,7 @@ import Testing
     #expect(document.language == nil)
     #expect(document.others.isEmpty)
     #expect(document.speakerNames.isEmpty)
+    #expect(document.speakerColors.isEmpty)
   }
 
   @Test func aDocumentComesBackAsItWasKept() throws {
@@ -176,6 +183,7 @@ import Testing
     document.style.textColor = SubtitleColor(red: 1, green: 0.8, blue: 0)
     document.style.speakers = .name
     document.speakerNames = [2: "Ann"]
+    document.speakerColors = [2: SubtitleColor(red: 1, green: 0, blue: 0)]
     document.show("fr") { [SubtitleCue(text: "Un", start: 1, end: 2)] }
     let kept = try JSONEncoder().encode(document)
 

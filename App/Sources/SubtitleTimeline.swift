@@ -153,6 +153,7 @@ struct SubtitleTimeline: View {
         let right = min(x(of: cue.end), width + 6)
         TimelineBlock(
           cue: cue, isSelected: cue.id == editor.selection, isShown: cue.id == shown,
+          stripe: cue.speaker.map { Color(editor.document.color(of: $0)) },
           take: { take(cue) },
           move: { move(by: $0) }, trimStart: { trimStart(by: $0) }, trimEnd: { trimEnd(by: $0) },
           release: release
@@ -341,6 +342,8 @@ private struct TimelineBlock: View {
   let cue: SubtitleCue
   let isSelected: Bool
   let isShown: Bool
+  /// The color of who talks, when the speakers were told apart.
+  let stripe: Color?
   let take: () -> Void
   let move: (CGFloat) -> Void
   let trimStart: (CGFloat) -> Void
@@ -365,9 +368,7 @@ private struct TimelineBlock: View {
       )
       // Who talks, in their color.
       .overlay(alignment: .top) {
-        if let speaker = cue.speaker {
-          Rectangle().fill(Color(SubtitleStyle.color(of: speaker))).frame(height: 2.5)
-        }
+        if let stripe { Rectangle().fill(stripe).frame(height: 2.5) }
       }
       .overlay(
         shape.strokeBorder(

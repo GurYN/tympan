@@ -79,13 +79,23 @@ struct SubtitleEditorView: View {
         SubtitleTransport(editor: editor)
       }
       Rectangle().fill(Theme.stroke).frame(width: 1)
-      SubtitleStylePanel(
-        style: Bindable(editor).document.style, hasSpeakers: !editor.speakers.isEmpty,
-        reset: editor.resetStyle
-      )
-      .frame(width: 270)
-      .background(Theme.sidebar)
+      stylePanel(editor)
+        .frame(width: 270)
+        .background(Theme.sidebar)
     }
+  }
+
+  private func stylePanel(_ editor: SubtitleEditor) -> SubtitleStylePanel {
+    let reset: (() -> Void)? = editor.hasStartingLook ? nil : { editor.resetStyle() }
+    return SubtitleStylePanel(
+      style: Bindable(editor).document.style, speakers: editor.speakers,
+      name: { editor.name(of: $0) },
+      speakerColor: { speaker in
+        Binding<SubtitleColor>(
+          get: { editor.document.color(of: speaker) },
+          set: { editor.document.speakerColors[speaker] = $0 })
+      },
+      reset: reset)
   }
 
   /// The keys of the editor, when no text is being typed: the space bar plays and pauses,
@@ -340,6 +350,7 @@ private struct SubtitleCueList: View {
               text: Binding(get: { cue.text }, set: { editor.setText($0, of: cue.id) }),
               isShown: cue.id == shown, isSelected: cue.id == editor.selection,
               speakers: editor.speakers,
+              color: { Color(editor.document.color(of: $0)) },
               // Named where the speaker changes, as in the transcript.
               namesSpeaker: index == 0 || cues[index - 1].speaker != cue.speaker,
               name: editor.name,
@@ -375,6 +386,7 @@ private struct SubtitleCueRow: View {
   /// The speakers of the transcript, to say who talks in this subtitle; empty when they
   /// were not told apart.
   let speakers: [Int]
+  let color: (Int) -> Color
   let namesSpeaker: Bool
   let name: (Int) -> String
   let setSpeaker: (Int?) -> Void
@@ -403,7 +415,7 @@ private struct SubtitleCueRow: View {
 
   /// Who talks, in their color: a menu that gives the subtitle to someone else.
   private var speakerMenu: some View {
-    let tint = cue.speaker.map { Color(SubtitleStyle.color(of: $0)) } ?? Theme.textTertiary
+    let tint = cue.speaker.map(color) ?? Theme.textTertiary
     return Menu {
       speakerChoices
     } label: {
@@ -462,9 +474,13 @@ extension Color {
 /// The settings of the subtitles' look.
 private struct SubtitleStylePanel: View {
   @Binding var style: SubtitleStyle
-  /// True when the speakers of the transcript were told apart.
-  let hasSpeakers: Bool
-  let reset: () -> Void
+  /// The speakers of the transcript; empty when they were not told apart.
+  let speakers: [Int]
+  let name: (Int) -> String
+  /// The color of a speaker, to show it and to choose another.
+  let speakerColor: (Int) -> Binding<SubtitleColor>
+  /// Brings the starting look back; nil when the subtitles have it.
+  let reset: (() -> Void)?
 
   private static let families = NSFontManager.shared.availableFontFamilies
 
@@ -524,7 +540,7 @@ private struct SubtitleStylePanel: View {
           .disabled(style.background == .none)
           .opacity(style.background == .none ? 0.4 : 1)
         }
-        if hasSpeakers {
+        if !speakers.isEmpty {
           section("Speakers") {
             Picker("Speakers", selection: $style.speakers) {
               Text("Hidden").tag(SubtitleStyle.Speakers.none)
@@ -535,6 +551,22 @@ private struct SubtitleStylePanel: View {
             .pickerStyle(.segmented)
             .controlSize(.small)
             .help("Write who talks before what they say, or give each speaker a color")
+            if style.speakers == .color {
+              ForEach(speakers, id: \.self) { speaker in
+                HStack(spacing: 8) {
+                  ColorPicker(
+                    "Color of \(name(speaker))", selection: color(speakerColor(speaker)),
+                    supportsOpacity: false
+                  )
+                  .labelsHidden()
+                  Text(name(speaker))
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+                  Spacer()
+                }
+              }
+            }
           }
         }
         section("Position") {
@@ -547,9 +579,9 @@ private struct SubtitleStylePanel: View {
           slider("Across", $style.x, in: 0...1)
           slider("Down", $style.y, in: 0...1)
         }
-        Button("Reset the Look", action: reset)
+        Button("Reset the Look") { reset?() }
           .buttonStyle(TileButtonStyle())
-          .disabled(style == SubtitleStyle())
+          .disabled(reset == nil)
           .help("Bring back the look subtitles start with")
       }
       .padding(16)

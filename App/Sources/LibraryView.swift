@@ -411,15 +411,11 @@ struct LibraryView: View {
         Button {
           openSubtitles(of: entry)
         } label: {
-          // Only the film is in color: a button all in color is one that is switched on.
-          Label {
-            Text("Subtitle Video")
-          } icon: {
-            Image(systemName: "film").foregroundStyle(Theme.accent)
-          }
-          .fixedSize()
+          Label("Subtitle Video", systemImage: "film")
+            .fixedSize()
         }
-        .buttonStyle(TileButtonStyle())
+        // The color of files, not the violet of a button that is switched on.
+        .buttonStyle(TileButtonStyle(tint: SourceStyle.tint(.file)))
         .help("Open the video in the subtitle editor, and export it with its subtitles")
       }
 

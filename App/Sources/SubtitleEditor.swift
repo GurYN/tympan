@@ -489,7 +489,14 @@ final class SubtitleEditor {
 
   /// Gives the subtitles the look Tympan starts with.
   func resetStyle() {
-    document.style = SubtitleStyle()
+    var reset = document
+    reset.style = SubtitleStyle()
+    reset.speakerColors = [:]
+    document = reset
+  }
+
+  var hasStartingLook: Bool {
+    document.style == SubtitleStyle() && document.speakerColors.isEmpty
   }
 
   /// The window closes: what was being typed is kept, the video and the export stop.

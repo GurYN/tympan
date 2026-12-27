@@ -139,6 +139,8 @@ public struct SubtitleDocument: Codable, Sendable, Equatable {
   public var others: [String: [SubtitleCue]] = [:]
   /// The names given to the speakers, by number.
   public var speakerNames: [Int: String] = [:]
+  /// The colors chosen for speakers, by number; the others have the color of their turn.
+  public var speakerColors: [Int: SubtitleColor] = [:]
 
   public init(cues: [SubtitleCue], style: SubtitleStyle = SubtitleStyle()) {
     self.cues = cues
@@ -153,6 +155,13 @@ public struct SubtitleDocument: Codable, Sendable, Equatable {
     language = try values.decodeIfPresent(String.self, forKey: .language)
     others = try values.decodeIfPresent([String: [SubtitleCue]].self, forKey: .others) ?? [:]
     speakerNames = try values.decodeIfPresent([Int: String].self, forKey: .speakerNames) ?? [:]
+    speakerColors =
+      try values.decodeIfPresent([Int: SubtitleColor].self, forKey: .speakerColors) ?? [:]
+  }
+
+  /// The color of a speaker: the one chosen for them, or the one of their turn.
+  public func color(of speaker: Int) -> SubtitleColor {
+    speakerColors[speaker] ?? SubtitleStyle.color(of: speaker)
   }
 
   /// Shows the subtitles of another language. The ones shown are set aside as they are, to
@@ -207,7 +216,7 @@ public struct SubtitleDocument: Codable, Sendable, Equatable {
   /// The color of the text of a subtitle: the speaker's where the look asks for it.
   public func textColor(of cue: SubtitleCue) -> SubtitleColor {
     guard style.speakers == .color, let speaker = cue.speaker else { return style.textColor }
-    return SubtitleStyle.color(of: speaker)
+    return color(of: speaker)
   }
 
   /// The subtitles a transcript starts with: two lines at most, cut at the ends of sentences,
