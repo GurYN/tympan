@@ -222,26 +222,116 @@ struct PlayerBar: View {
   }
 }
 
-/// The video of the transcript shown, in a window of its own that can be made as large as
-/// wanted: the bar under the transcript still plays it.
+/// The video of the transcript shown, out of the bar in a window that is nothing but the
+/// picture: it floats over the others, is dragged by the picture and sized by its edges.
+/// What it can do shows over the picture under the pointer; the bar still plays it.
 struct TranscriptVideoView: View {
   let player: TranscriptPlayer
   @Environment(\.dismissWindow) private var dismissWindow
+  @State private var isUnderPointer = false
 
   var body: some View {
     PlayerPicture(player: player.player)
+      .accessibilityLabel("Video")
+      .overlay { controls.opacity(isUnderPointer ? 1 : 0) }
       .frame(minWidth: 240, minHeight: 135)
       .background(.black)
-      .contentShape(Rectangle())
-      .onTapGesture { player.toggle() }
-      .help("Click to play or pause")
-      .accessibilityLabel("Video")
+      .background(PictureWindow(ratio: player.pictureRatio))
+      .ignoresSafeArea()
       .preferredColorScheme(.dark)
+      .onHover { isUnderPointer = $0 }
+      .animation(.easeOut(duration: 0.15), value: isUnderPointer)
       .onAppear { player.isShownApart = true }
       .onDisappear { player.isShownApart = false }
       // Another transcript is shown, without a video: nothing is left to show here.
       .onChange(of: player.hasPicture, initial: true) {
         if !player.hasPicture { dismissWindow(id: WindowID.video) }
       }
+  }
+
+  private var controls: some View {
+    ZStack {
+      // Darker at the top, where the buttons are.
+      LinearGradient(
+        colors: [.black.opacity(0.55), .black.opacity(0.15), .black.opacity(0.3)],
+        startPoint: .top, endPoint: .bottom
+      )
+      .allowsHitTesting(false)
+      button(player.isPlaying ? "pause.fill" : "play.fill", size: 44) { player.toggle() }
+        .help(player.isPlaying ? "Pause" : "Play")
+        .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
+      HStack(spacing: 8) {
+        button("xmark", size: 26) { dismissWindow(id: WindowID.video) }
+          .help("Close: the video goes back under the transcript")
+          .accessibilityLabel("Close the video")
+        Spacer()
+      }
+      .padding(10)
+      .frame(maxHeight: .infinity, alignment: .top)
+    }
+  }
+
+  private func button(_ symbol: String, size: CGFloat, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Image(systemName: symbol)
+        .font(.system(size: size * 0.42, weight: .bold))
+        .foregroundStyle(.white)
+        .frame(width: size, height: size)
+        .background(.black.opacity(0.55), in: Circle())
+        .overlay(Circle().strokeBorder(.white.opacity(0.18)))
+        .contentShape(Circle())
+    }
+    .buttonStyle(.plain)
+  }
+}
+
+/// Makes the window of the video nothing but its picture: no title bar and no buttons, the
+/// shape of the picture whatever its size, over the other windows.
+private struct PictureWindow: NSViewRepresentable {
+  let ratio: CGFloat
+
+  func makeNSView(context: Context) -> Probe { Probe() }
+
+  func updateNSView(_ view: Probe, context: Context) {
+    view.ratio = ratio
+    if let window = view.window { view.apply(to: window) }
+  }
+
+  final class Probe: NSView {
+    var ratio: CGFloat = 16 / 9
+    private var shaped: CGFloat = 0
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      guard let window else { return }
+      apply(to: window)
+      // SwiftUI finishes setting up the window after this view joins it.
+      DispatchQueue.main.async { [weak self] in
+        if let window = self?.window { self?.apply(to: window) }
+      }
+    }
+
+    func apply(to window: NSWindow) {
+      window.styleMask.insert(.fullSizeContentView)
+      window.titlebarAppearsTransparent = true
+      window.titleVisibility = .hidden
+      window.toolbar = nil
+      for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+        window.standardWindowButton(kind)?.isHidden = true
+      }
+      window.backgroundColor = .black
+      window.isMovableByWindowBackground = true
+      window.level = .floating
+      window.collectionBehavior.insert(.fullScreenAuxiliary)
+      window.contentAspectRatio = NSSize(width: ratio, height: 1)
+      // Another video, of another shape: the window takes it, at the same width.
+      guard shaped != ratio, ratio > 0 else { return }
+      shaped = ratio
+      var frame = window.frame
+      let height = (frame.width / ratio).rounded()
+      frame.origin.y += frame.height - height
+      frame.size.height = height
+      window.setFrame(frame, display: true)
+    }
   }
 }

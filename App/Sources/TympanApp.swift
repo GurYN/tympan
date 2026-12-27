@@ -55,7 +55,8 @@ struct TympanApp: App {
     Window("Video", id: WindowID.video) {
       TranscriptVideoView(player: model.transcriptPlayer)
     }
-    .defaultSize(width: 640, height: 360)
+    .windowStyle(.hiddenTitleBar)
+    .defaultSize(width: 480, height: 270)
     .defaultLaunchBehavior(.suppressed)
     .restorationBehavior(.disabled)
     .handlesExternalEvents(matching: [])

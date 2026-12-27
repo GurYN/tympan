@@ -273,6 +273,9 @@ struct PlayerPicture: NSViewRepresentable {
 
     required init?(coder: NSCoder) { nil }
 
+    /// A window that is moved by its background is moved by its picture.
+    override var mouseDownCanMoveWindow: Bool { true }
+
     override func layout() {
       super.layout()
       // Without the animation a layer gives its changes of size.
