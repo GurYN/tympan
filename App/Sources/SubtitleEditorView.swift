@@ -711,41 +711,62 @@ private struct SubtitleStylePanel: View {
               slider("Saturation", $picture.saturation, in: -1...1)
               slider("Warmth", $picture.warmth, in: -1...1)
             }
-            section("Ending") {
-              Toggle(isOn: $endsWithCredit) {
-                Text("Made with Tympan")
-                  .font(.system(size: 12))
-                  .foregroundStyle(Theme.textSecondary)
-                  .frame(maxWidth: .infinity, alignment: .leading)
-              }
-              .toggleStyle(.switch)
-              .controlSize(.mini)
-              .help(
-                "The exported video ends with the logo of Tympan and the address of its "
-                  + "site, for a few seconds")
+          }
+          // What brings back the start of what the tab sets.
+          Group {
+            if shown == .picture {
+              Button("Reset the Picture") { picture.resetColors() }
+                .disabled(picture.keepsColors)
+                .help("Show the video in its own light and colors")
+            } else {
+              Button("Reset the Look") { reset?() }
+                .disabled(reset == nil)
+                .help(
+                  "Bring back the look subtitles start with; the picture is left as it is set")
             }
           }
+          .buttonStyle(TileButtonStyle())
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
       }
       Rectangle().fill(Theme.stroke).frame(height: 1)
-      // What brings back the start of what the tab sets, always in reach.
-      HStack {
-        if shown == .picture {
-          Button("Reset the Picture") { picture.resetColors() }
-            .disabled(picture.keepsColors)
-            .help("Show the video in its own light and colors")
-        } else {
-          Button("Reset the Look") { reset?() }
-            .disabled(reset == nil)
-            .help("Bring back the look subtitles start with; the picture is left as it is set")
-        }
-        Spacer()
-      }
-      .buttonStyle(TileButtonStyle())
-      .padding(12)
+      ending
     }
+  }
+
+  /// Under every tab: how the exported video ends, and how to help Tympan go on.
+  private var ending: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Toggle(isOn: $endsWithCredit) {
+        Text("End with “Made with Tympan”")
+          .font(.system(size: 12, weight: .medium))
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      .toggleStyle(.switch)
+      .controlSize(.mini)
+      .help(
+        "The exported video ends with the logo of Tympan and the address of its site, for a "
+          + "few seconds")
+      Text(
+        "Tympan is free and open source. This ending helps others find it, and a coffee "
+          + "helps me keep improving it."
+      )
+      .font(.system(size: 11.5))
+      .foregroundStyle(Theme.textTertiary)
+      .fixedSize(horizontal: false, vertical: true)
+      Button {
+        Support.open()
+      } label: {
+        Label("Buy Me a Coffee", systemImage: "cup.and.saucer.fill")
+          .font(.system(size: 11.5, weight: .medium))
+          .foregroundStyle(Theme.accent)
+      }
+      .buttonStyle(.plain)
+      .help("Open the page where Tympan can be supported")
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 12)
   }
 
   private var tabs: some View {
