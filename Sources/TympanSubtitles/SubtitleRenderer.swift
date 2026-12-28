@@ -37,8 +37,8 @@ public final class SubtitleRenderer: @unchecked Sendable {
     lock.withLock { self.document = document }
   }
 
-  /// The picture with the subtitle of `time` on it. In a `canvas` of another shape, the
-  /// picture is first put whole in its middle, over itself blurred.
+  /// The picture with the subtitle of `time` on it, of the size of `canvas`. In a canvas of
+  /// another shape, the picture is first put whole in its middle, over itself blurred.
   public func image(over source: CIImage, at time: Double, in canvas: CGSize? = nil) -> CIImage {
     let document = lock.withLock { self.document }
     guard !source.extent.isInfinite, !source.extent.isEmpty else { return source }
@@ -46,7 +46,9 @@ public final class SubtitleRenderer: @unchecked Sendable {
     if let canvas, canvas.width > 1, canvas.height > 1,
       abs(canvas.width - source.extent.width) > 1 || abs(canvas.height - source.extent.height) > 1
     {
-      picture = Self.framed(picture, in: canvas)
+      let sameShape =
+        abs(canvas.width / canvas.height - source.extent.width / source.extent.height) < 0.01
+      picture = sameShape ? Self.sized(picture, to: canvas) : Self.framed(picture, in: canvas)
     }
     let frame = picture.extent
     guard let cue = document.cue(at: time) else { return Self.drawn(picture) }
@@ -110,6 +112,17 @@ public final class SubtitleRenderer: @unchecked Sendable {
     filter.contrast = Float(1 + amount(adjustment.contrast) * 0.5)
     filter.saturation = Float(1 + amount(adjustment.saturation))
     return filter.outputImage?.cropped(to: picture.extent) ?? picture
+  }
+
+  /// The picture at another size, in the same shape.
+  static func sized(_ picture: CIImage, to canvas: CGSize) -> CIImage {
+    let source = picture.extent
+    return picture.transformed(
+      by: CGAffineTransform(translationX: -source.minX, y: -source.minY)
+        .concatenating(
+          CGAffineTransform(
+            scaleX: canvas.width / source.width, y: canvas.height / source.height))
+    ).cropped(to: CGRect(origin: .zero, size: canvas))
   }
 
   /// The picture whole in the middle of a canvas of another shape, over itself made large

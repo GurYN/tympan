@@ -129,11 +129,30 @@ public enum SubtitleExporter {
     let composition = try await composition(
       for: asset, renderer: SubtitleRenderer(subtitles),
       landscape: subtitles.picture.fillsLandscape)
+    let whole = composition.renderSize
+    // A smaller video is drawn small from the start: less to draw, and nothing to shrink.
+    let size = options.size(of: whole)
+    if let smaller = composition.mutableCopy() as? AVMutableVideoComposition, size != whole {
+      smaller.renderSize = size
+      return try await write(
+        asset, with: smaller, of: whole, options: options, to: url, progress: progress)
+    }
+    try await write(
+      asset, with: composition, of: whole, options: options, to: url, progress: progress)
+  }
+
+  /// Reads the video through `composition` and writes it. `whole` is the size of its picture
+  /// before it was asked smaller.
+  private static func write(
+    _ asset: AVAsset, with composition: AVVideoComposition, of whole: CGSize,
+    options: SubtitleExportOptions, to url: URL,
+    progress: @escaping @Sendable (Double) -> Void
+  ) async throws {
+    let size = composition.renderSize
     let picture = try await asset.loadTracks(withMediaType: .video)
     let sound = try await asset.loadTracks(withMediaType: .audio).first
     let duration = try await asset.load(.duration).seconds
     let frameRate = Double(try await picture.first?.load(.nominalFrameRate) ?? 30)
-    let size = options.size(of: composition.renderSize)
 
     do {
       // An export does not write over a file.
@@ -155,8 +174,7 @@ public enum SubtitleExporter {
         AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height),
         AVVideoScalingModeKey: AVVideoScalingModeResizeAspect,
         AVVideoCompressionPropertiesKey: [
-          AVVideoAverageBitRateKey: options.bitRate(
-            of: composition.renderSize, frameRate: frameRate),
+          AVVideoAverageBitRateKey: options.bitRate(of: whole, frameRate: frameRate),
           AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
           AVVideoExpectedSourceFrameRateKey: frameRate,
         ] as [String: Any],
