@@ -531,7 +531,7 @@ final class SubtitleEditor {
     peaks = []
     loudest = 0
     isReadingSound = true
-    listening = Task {
+    listening = Task { [weak self] in
       // A detached task is not cancelled with the one that waits for it: it is told.
       let reading = Task.detached(priority: .utility) { [weak self] in
         guard let reader = try? await AudioFileReader.open(url) else { return }
@@ -561,7 +561,7 @@ final class SubtitleEditor {
       } onCancel: {
         reading.cancel()
       }
-      if !Task.isCancelled { isReadingSound = false }
+      if !Task.isCancelled { self?.isReadingSound = false }
     }
   }
 

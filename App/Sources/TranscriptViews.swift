@@ -399,7 +399,7 @@ private struct SegmentRow<Choices: View>: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      if let speaker {
+      if speaker != nil {
         Menu {
           speakerChoices()
         } label: {
