@@ -11,7 +11,7 @@ public struct SubtitleCredit: @unchecked Sendable {
   public var title = "Made with Tympan"
   public var address = "tympan.vincidev.com"
   /// How long the credit lasts, in seconds.
-  public var duration = 2.5
+  public var duration = 3.6
 
   public init(logo: CGImage?) {
     self.logo = logo
@@ -74,7 +74,8 @@ public struct SubtitleCredit: @unchecked Sendable {
   }
 
   /// The picture of the credit `time` seconds after the video ended: the dark of Tympan
-  /// comes over the last picture of the video, then the card comes in, a little larger.
+  /// comes slowly over the last picture of the video, the card comes in, a little larger,
+  /// and the whole goes to black at the end.
   func image(at time: Double, card: CIImage?, over last: CIImage?, in size: CGSize) -> CIImage {
     let whole = CGRect(origin: .zero, size: size)
     let eased = { (value: Double) -> CGFloat in
@@ -86,23 +87,25 @@ public struct SubtitleCredit: @unchecked Sendable {
         "CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: alpha)])
     }
 
-    let gradient = CIFilter.linearGradient()
-    gradient.point0 = CGPoint(x: 0, y: size.height)
-    gradient.point1 = CGPoint(x: size.width, y: 0)
-    gradient.color0 = CIColor(red: 0.16, green: 0.12, blue: 0.3)
-    gradient.color1 = CIColor(red: 0.06, green: 0.05, blue: 0.1)
-    let dark = (gradient.outputImage ?? CIImage(color: .black)).cropped(to: whole)
+    // One dark color, the one of the windows of Tympan. A dark that changes from one side
+    // of the picture to the other is drawn, and above all compressed, in steps that are seen.
+    let dark = CIImage(color: CIColor(red: 0.075, green: 0.063, blue: 0.118)).cropped(to: whole)
 
     var result = last?.cropped(to: whole) ?? CIImage(color: .black).cropped(to: whole)
-    result = faded(dark, eased(time / 0.45)).composited(over: result)
+    result = faded(dark, eased(time / 0.9)).composited(over: result)
     if let card {
-      let shown = eased((time - 0.3) / 0.6)
+      let shown = eased((time - 0.6) / 0.8)
       let scale = 0.92 + 0.08 * shown
       let placed = card.transformed(
         by: CGAffineTransform(translationX: -size.width / 2, y: -size.height / 2)
           .concatenating(CGAffineTransform(scaleX: scale, y: scale))
           .concatenating(CGAffineTransform(translationX: size.width / 2, y: size.height / 2)))
       result = faded(placed, shown).composited(over: result)
+    }
+    // The last half second goes to black.
+    let left = eased((duration - 0.1 - time) / 0.5)
+    if left < 1 {
+      result = faded(CIImage(color: .black).cropped(to: whole), 1 - left).composited(over: result)
     }
     return result.cropped(to: whole)
   }

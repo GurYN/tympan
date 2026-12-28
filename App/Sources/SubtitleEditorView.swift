@@ -93,7 +93,8 @@ struct SubtitleEditorView: View {
     let reset: (() -> Void)? = editor.hasStartingLook ? nil : { editor.resetStyle() }
     return SubtitleStylePanel(
       style: Bindable(editor).document.style, picture: Bindable(editor).document.picture,
-      isUpright: editor.isUpright, speakers: editor.speakers,
+      endsWithCredit: Bindable(editor).endsWithCredit, isUpright: editor.isUpright,
+      speakers: editor.speakers,
       name: { editor.name(of: $0) },
       color: { Color(editor.document.color(of: $0)) },
       setColor: { editor.setColor($1, of: $0) },
@@ -241,12 +242,6 @@ struct SubtitleEditorView: View {
         }
       }
       .font(.system(size: 12.5))
-      Toggle("End with “Made with Tympan”", isOn: $editor.endsWithCredit)
-        .toggleStyle(.checkbox)
-        .font(.system(size: 12.5))
-        .help(
-          "The video ends with the logo of Tympan and the address of its site, for a few "
-            + "seconds")
       Text(
         "About \(editor.exportBytes.formatted(.byteCount(style: .file))) · MP4, H.264"
       )
@@ -548,6 +543,8 @@ private struct SubtitleStylePanel: View {
   @Binding var style: SubtitleStyle
   /// The brightness, contrast and colors of the video itself.
   @Binding var picture: PictureAdjustment
+  /// True when an exported video ends with the logo of Tympan.
+  @Binding var endsWithCredit: Bool
   /// True when the video is higher than it is wide: it can be made a wide one.
   let isUpright: Bool
   /// The speakers of the transcript; empty when they were not told apart.
@@ -713,6 +710,19 @@ private struct SubtitleStylePanel: View {
             section("Color") {
               slider("Saturation", $picture.saturation, in: -1...1)
               slider("Warmth", $picture.warmth, in: -1...1)
+            }
+            section("Ending") {
+              Toggle(isOn: $endsWithCredit) {
+                Text("Made with Tympan")
+                  .font(.system(size: 12))
+                  .foregroundStyle(Theme.textSecondary)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+              }
+              .toggleStyle(.switch)
+              .controlSize(.mini)
+              .help(
+                "The exported video ends with the logo of Tympan and the address of its "
+                  + "site, for a few seconds")
             }
           }
         }

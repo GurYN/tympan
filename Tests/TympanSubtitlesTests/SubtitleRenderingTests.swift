@@ -257,18 +257,18 @@ import TympanCore
     try await video(at: source)
 
     var credit = SubtitleCredit(logo: nil)
-    credit.duration = 1
+    credit.duration = 3
     try await SubtitleExporter.export(
       AVURLAsset(url: source), subtitles: band, credit: credit, to: result)
 
     let exported = AVURLAsset(url: result)
-    // A second of video, and a second of credit after it.
-    #expect(abs(try await exported.load(.duration).seconds - 2) < 0.15)
+    // A second of video, and three of credit after it.
+    #expect(abs(try await exported.load(.duration).seconds - 4) < 0.15)
     let generator = AVAssetImageGenerator(asset: exported)
     generator.requestedTimeToleranceBefore = .zero
     generator.requestedTimeToleranceAfter = .zero
     let end = CIImage(
-      cgImage: try await generator.image(at: CMTime(value: 19, timescale: 10)).image)
+      cgImage: try await generator.image(at: CMTime(value: 30, timescale: 10)).image)
     // The dark of the credit in a corner, where the video was grey, and its title in white.
     #expect(color(of: end, x: 5, y: 5)[1] < 60)
     var lightest: UInt8 = 0
@@ -278,6 +278,10 @@ import TympanCore
       }
     }
     #expect(lightest > 150)
+    // It ends in black.
+    let last = CIImage(
+      cgImage: try await generator.image(at: CMTime(value: 39, timescale: 10)).image)
+    #expect(color(of: last, x: 160, y: 90).prefix(3).allSatisfy { $0 < 30 })
   }
 
   @Test func theSizesOfAnExportKeepTheShapeOfThePicture() {
