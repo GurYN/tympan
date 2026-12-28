@@ -41,6 +41,12 @@ struct SubtitleEditorView: View {
     // The speakers were named or colored in the main window.
     .onChange(of: model.history.revision) { editor?.readSpeakers() }
     .onDisappear { editor?.close() }
+    // Quitting does not close the windows first: what was just changed is kept all the same.
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) {
+      _ in
+      editor?.leaveText()
+      editor?.keepNow()
+    }
   }
 
   private func content(_ editor: SubtitleEditor) -> some View {

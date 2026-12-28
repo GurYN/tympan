@@ -38,14 +38,22 @@ final class TranscriptPlayer {
     pause()
     player.replaceCurrentItem(with: nil)
     loads += 1
-    (isAvailable, hasPicture, duration, time) = (false, false, 0, 0)
-    guard let url else { return }
+    (isAvailable, duration, time) = (false, 0, 0)
+    // The picture is said gone only once it is known that what comes has none: its window
+    // stays open from one video to the next.
+    guard let url else {
+      hasPicture = false
+      return
+    }
     let load = loads
     Task {
       let asset = AVURLAsset(url: url)
       guard (try? await asset.load(.isPlayable)) == true,
         let length = try? await asset.load(.duration).seconds, length.isFinite
-      else { return }
+      else {
+        if load == loads { hasPicture = false }
+        return
+      }
       let picture = try? await asset.loadTracks(withMediaType: .video).first
       let size = try? await picture?.load(.naturalSize, .preferredTransform)
       guard load == loads else { return }

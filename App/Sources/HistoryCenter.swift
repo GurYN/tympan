@@ -94,8 +94,10 @@ final class HistoryCenter {
         bookmarkDataIsStale: &isStale),
       FileManager.default.fileExists(atPath: url.path)
     else { return nil }
-    // The file moved: the bookmark is made again from where it is now.
-    if isStale { setSourceFile(url, of: entry.id) }
+    // The file moved: the bookmark is made again from where it is now, once.
+    if isStale, let renewed = Self.bookmark(of: url), renewed != bookmark {
+      run { try $0.setSourceFile(id: entry.id, to: renewed) }
+    }
     return url
   }
 
@@ -108,7 +110,9 @@ final class HistoryCenter {
   }
 
   func setSourceFile(_ url: URL, of id: Int64) {
-    run { try $0.setSourceFile(id: id, to: Self.bookmark(of: url)) }
+    // A location that cannot be kept does not erase the one that was.
+    guard let bookmark = Self.bookmark(of: url) else { return }
+    run { try $0.setSourceFile(id: id, to: bookmark) }
   }
 
   func subtitles(of id: Int64) -> SubtitleDocument? {

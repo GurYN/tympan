@@ -123,8 +123,9 @@ struct SubtitleTimeline: View {
     let free = max(40, height - Self.rulerHeight - 40)
     let blocks = CGRect(x: 0, y: Self.rulerHeight + 14, width: width, height: free * 0.56)
     let sound = CGRect(x: 0, y: blocks.maxY + 12, width: width, height: free * 0.44)
+    // The subtitle being dragged stays even out of sight: gone, its drag would never end.
     let visible = editor.document.cues.filter {
-      $0.end > origin && $0.start < origin + width / scale
+      ($0.end > origin && $0.start < origin + width / scale) || $0.id == held?.id
     }
     let shown = editor.shown?.id
     return ZStack(alignment: .topLeading) {

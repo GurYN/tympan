@@ -97,6 +97,8 @@ final class SubtitleEditor {
   var exportOptions = SubtitleExportOptions()
   /// True when the video is higher than it is wide: it can be made a wide one.
   private(set) var isUpright = false
+  /// True once the window closed: nothing is started for it any more.
+  @ObservationIgnored private var isClosed = false
   private static let creditKey = "subtitleCredit"
   /// True when an exported video ends with the logo of Tympan and the address of its site.
   /// Unlike its size, this is chosen once for every video.
@@ -206,6 +208,9 @@ final class SubtitleEditor {
       {
         frameRate = Double(rate)
       }
+      // The window may have closed while the video was being read.
+      guard !isClosed else { return }
+      duration = duration.isFinite ? max(0, duration) : 0
       let item = AVPlayerItem(asset: asset)
       item.videoComposition = composition
       player.replaceCurrentItem(with: item)
@@ -527,7 +532,8 @@ final class SubtitleEditor {
     loudest = 0
     isReadingSound = true
     listening = Task {
-      await Task.detached(priority: .utility) { [weak self] in
+      // A detached task is not cancelled with the one that waits for it: it is told.
+      let reading = Task.detached(priority: .utility) { [weak self] in
         guard let reader = try? await AudioFileReader.open(url) else { return }
         let size = Int(AudioFileReader.sampleRate / Self.peakRate)
         var read: [Float] = []
@@ -549,7 +555,12 @@ final class SubtitleEditor {
           }
         }
         if !Task.isCancelled { await self?.hear(read) }
-      }.value
+      }
+      await withTaskCancellationHandler {
+        await reading.value
+      } onCancel: {
+        reading.cancel()
+      }
       if !Task.isCancelled { isReadingSound = false }
     }
   }
@@ -576,6 +587,14 @@ final class SubtitleEditor {
     }
   }
 
+  /// Keeps at once what was waiting to be kept.
+  func keepNow() {
+    guard keeping != nil else { return }
+    keeping?.cancel()
+    keeping = nil
+    keep()
+  }
+
   private func keep() {
     keeping?.cancel()
     keeping = nil
@@ -594,6 +613,7 @@ final class SubtitleEditor {
 
   /// The window closes: what was being typed is kept, the video and the export stop.
   func close() {
+    isClosed = true
     if keeping != nil { keep() }
     exporting?.cancel()
     listening?.cancel()
@@ -620,7 +640,7 @@ final class SubtitleEditor {
     panel.allowedContentTypes = [.mpeg4Movie]
     panel.canCreateDirectories = true
     guard panel.runModal() == .OK, let url = panel.url else { return }
-    guard url.standardizedFileURL != asset.url.standardizedFileURL else {
+    guard !SubtitleExporter.isSameFile(url, asset.url) else {
       export = .failed("The video cannot be written over the one it is made from.")
       return
     }
