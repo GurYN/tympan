@@ -468,6 +468,8 @@ struct LibraryView: View {
     if let shownLanguage, !shownLines.isEmpty {
       model.subtitleLanguages[entry.id] = shownLanguage
     }
+    // The editor plays the video itself: the one playing here would be heard under it.
+    player.pause()
     openWindow(id: WindowID.subtitles, value: entry.id)
     WindowPresenter.bringForward()
   }
