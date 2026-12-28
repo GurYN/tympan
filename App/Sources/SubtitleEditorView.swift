@@ -590,6 +590,8 @@ private struct SubtitleStylePanel: View {
   }
 
   @State private var tab = Tab.text
+  /// True while the line about the ending is open on what it is for.
+  @State private var showsWhy = false
 
   /// The tab shown: a video without speakers has no tab for them.
   private var shown: Tab { tab == .speakers && speakers.isEmpty ? .text : tab }
@@ -735,38 +737,57 @@ private struct SubtitleStylePanel: View {
     }
   }
 
-  /// Under every tab: how the exported video ends, and how to help Tympan go on.
+  /// Under every tab, on one line: how the exported video ends. The line opens on why, and
+  /// on how to help Tympan go on.
   private var ending: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Toggle(isOn: $endsWithCredit) {
-        Text("End with “Made with Tympan”")
-          .font(.system(size: 12, weight: .medium))
+      HStack(spacing: 6) {
+        Button {
+          withAnimation(.easeOut(duration: 0.15)) { showsWhy.toggle() }
+        } label: {
+          HStack(spacing: 6) {
+            Image(systemName: "chevron.right")
+              .font(.system(size: 9, weight: .semibold))
+              .foregroundStyle(Theme.textTertiary)
+              .rotationEffect(.degrees(showsWhy ? 90 : 0))
+            Text("End with “Made with Tympan”")
+              .font(.system(size: 12))
+              .foregroundStyle(Theme.textSecondary)
+          }
           .frame(maxWidth: .infinity, alignment: .leading)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(showsWhy ? "Hide what this ending is for" : "Show what this ending is for")
+        Toggle("End with “Made with Tympan”", isOn: $endsWithCredit)
+          .labelsHidden()
+          .toggleStyle(.switch)
+          .controlSize(.mini)
+          .help(
+            "The exported video ends with the logo of Tympan and the address of its site, for "
+              + "a few seconds")
       }
-      .toggleStyle(.switch)
-      .controlSize(.mini)
-      .help(
-        "The exported video ends with the logo of Tympan and the address of its site, for a "
-          + "few seconds")
-      Text(
-        "Tympan is free and open source. This ending helps others find it, and a coffee "
-          + "helps me keep improving it."
-      )
-      .font(.system(size: 11.5))
-      .foregroundStyle(Theme.textTertiary)
-      .fixedSize(horizontal: false, vertical: true)
-      Button {
-        Support.open()
-      } label: {
-        Label("Buy Me a Coffee", systemImage: "cup.and.saucer.fill")
-          .font(.system(size: 11.5, weight: .medium))
-          .foregroundStyle(Theme.accent)
+      if showsWhy {
+        Text(
+          "Tympan is free and open source. This ending helps others find it, and a coffee "
+            + "helps me keep improving it."
+        )
+        .font(.system(size: 11.5))
+        .foregroundStyle(Theme.textTertiary)
+        .fixedSize(horizontal: false, vertical: true)
+        Button {
+          Support.open()
+        } label: {
+          Label("Buy Me a Coffee", systemImage: "cup.and.saucer.fill")
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(Theme.accent)
+        }
+        .buttonStyle(.plain)
+        .help("Open the page where Tympan can be supported")
       }
-      .buttonStyle(.plain)
-      .help("Open the page where Tympan can be supported")
     }
     .padding(.horizontal, 16)
-    .padding(.vertical, 12)
+    .padding(.vertical, 10)
   }
 
   private var tabs: some View {
