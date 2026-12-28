@@ -88,6 +88,29 @@ that touches the app.
 - [ ] Quitting Tympan in the middle of a transcription leaves the history and the settings
       intact (N10).
 
+## Video and subtitles
+
+- [ ] A transcript made from a video file plays the video: its picture is at the end of the
+      player's bar, follows the playback and the speed, and the sound is heard once.
+- [ ] A click on the picture takes it out into a floating window with no frame; it can be
+      dragged and resized, its controls show under the pointer, and closing it puts the picture
+      back in the bar. It stays open from one video to the next.
+- [ ] "Subtitle Video" shows only for a video file, opens the editor on it, and pauses the
+      player of the history.
+- [ ] A video that was moved or renamed is still found; one that was deleted is asked for.
+- [ ] On the timeline a subtitle is moved, trimmed, split, merged, added and removed; its edges
+      snap to the words; a drag that leaves the visible part still ends.
+- [ ] Each setting of the Text, Background, Speakers and Picture tabs changes the preview at
+      once, with no flicker from one subtitle to the next.
+- [ ] A speaker renamed or given a color in the editor changes in the transcript too, and the
+      other way round.
+- [ ] An upright video offers Upright and Wide, and the sizes of the export follow.
+- [ ] An export shows its progress, can be cancelled, and is the size and the quality chosen;
+      what was at its destination is still there after a cancelled export.
+- [ ] The exported video looks like the preview, keeps its sound, and ends with the "Made with
+      Tympan" card unless the Ending line switched it off.
+- [ ] Quitting right after a change keeps it.
+
 ## Model (F6)
 
 - [ ] Choosing Phonon-2.5 English offers the download, shows its progress, then loads the model.

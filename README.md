@@ -14,6 +14,8 @@ download the models and to look for a new version.
   transcribes it.
 - **Speakers.** In a file or a recording, Tympan tells the speakers apart. Name them, correct a
   passage, and listen to the recording again while the transcript follows.
+- **Subtitle editor.** A video gets its subtitles written into its picture: an editor with a
+  timeline sets their text, their timing and their look, and exports an MP4.
 - **Glossary.** Names, acronyms and words of your trade are written your way.
 - **Translation.** A transcript is translated on the Mac, by macOS, and exported in either
   language.
@@ -24,7 +26,7 @@ download the models and to look for a new version.
 - **25 European languages**, recognised as you speak.
 - **Command line.** The `tympan` tool transcribes files too.
 
-Tympan is free, open source, and at version 0.9: it works, and it is young.
+Tympan is free and open source.
 
 ## Install
 
@@ -59,7 +61,8 @@ either.
 
 The history is a file on the Mac, readable by its owner only, and can be turned off. Sound is
 thrown away once transcribed, except when speakers are told apart: the recording then stays
-beside the history, readable by its owner only, and is deleted with its transcript.
+beside the history, readable by its owner only, and is deleted with its transcript. A video is
+never copied: Tympan keeps where its file is, to play it and to subtitle it.
 
 ## Building from source
 
@@ -117,11 +120,36 @@ sound is recorded, never the image, and Tympan's own sound is left out.
 
 "Tell speakers apart", offered when a recording starts and when files are chosen, says who talks
 once the transcription is done. The voices are numbered; the Speakers panel of the main window
-names them and merges two that are one person, and a click on a speaker's name in the transcript
-gives the passage to someone else. Short replies of a second or less are sometimes given to the
+names them, gives each a color and merges two that are one person, and a click on a speaker's
+name in the transcript gives the passage to someone else. Short replies of a second or less are sometimes given to the
 previous speaker, which is what the corrections are for. The recording is kept, as a small AAC
 file in `~/Library/Application Support/Tympan/audio/`, so that the player under the transcript
-can play it back, from half to twice the speed, while the line being heard is lit.
+can play it back, from half to twice the speed, while the line being heard is lit. For a video
+file the player plays the video itself: its picture is at the end of the bar, and a click takes
+it out into a small window that floats above the others.
+
+A transcript made from a video file offers "Subtitle Video", which opens the subtitle editor:
+the video with its subtitles in the picture, a timeline under it and the settings of their look
+beside it. The subtitles start from the transcript and the timing of its words, and are then
+kept apart from it, with the entry: changing them leaves the transcript as it is. On the
+timeline a subtitle is moved, trimmed, split, merged with the next, added or removed, over the
+sound of the video, and its edges snap to the words. The look is one for the whole video: the
+font, its size and color, an outline, a shadow, a box or a band behind the text with its
+opacity and its blur, the place of the subtitle, which can be dragged in the picture, and the
+name or a color for each speaker. The Picture tab sets the brightness, the contrast, the light
+and dark parts, the saturation and the warmth of the video, and makes a wide video of an
+upright one, over its own picture enlarged and blurred. The subtitles are shown in the language
+spoken or in a translation already made.
+
+"Export Video…" writes a new MP4 file: H.264, with the sound as it was when it is AAC, at the
+original size or at a smaller one among 2160p, 1440p, 1080p, 720p and 480p, in three qualities,
+and the size of the file is estimated first. The preview and the export are drawn by the same
+code. The video itself is neither changed nor copied: Tympan keeps where its file is, follows it
+when it is moved or renamed, and asks for it when it cannot be found. The exported video ends
+with a short "Made with Tympan" card, which the Ending line under the settings switches off.
+
+Current limits of the editor: an HDR video is exported in standard colors (Rec. 709, 8-bit
+H.264); one look serves the whole video, not one per subtitle; one language is shown at a time.
 
 The Glossary tab of Settings lists the terms to write your way, such as "Kubernetes" or "PRD".
 The model takes no hint about the words to expect, so the glossary corrects what it wrote, in
@@ -210,6 +238,8 @@ TYMPAN_MODEL_DIR="$HOME/Library/Application Support/Tympan/models/Phonon-2.5-Cor
 | `TympanAudio` | Audio sources: files, the microphone and application audio. Each delivers 16 kHz mono float PCM. |
 | `TympanEngine` | `PhononEngine`, built on the PhononCoreML package, the model catalog and the model download. |
 | `TympanHistory` | The transcription history: SQLite through GRDB, full-text search, retention. |
+| `TympanDiarization` | Tells the speakers of a recording apart. |
+| `TympanSubtitles` | Draws subtitles over the pictures of a video, for the preview and for the export, and writes the exported video. |
 | `tympan` | The command-line tool: `transcribe` and `bench`. |
 | `App/` | Tympan.app: menu bar icon, global shortcut, windows, settings, text insertion, file queue. |
 
