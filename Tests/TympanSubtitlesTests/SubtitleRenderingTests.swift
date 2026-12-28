@@ -284,6 +284,52 @@ import TympanCore
     #expect(color(of: last, x: 160, y: 90).prefix(3).allSatisfy { $0 < 30 })
   }
 
+  @Test func anExportNeverWritesOverItsVideoAndKeepsWhatWasThereUntilItIsWhole() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "tympan-subtitles-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let source = folder.appendingPathComponent("source.mp4")
+    try await video(at: source)
+    let length = try #require(
+      try FileManager.default.attributesOfItem(atPath: source.path)[.size] as? Int)
+
+    // The video itself, reached by a link: refused, and left as it was.
+    let link = folder.appendingPathComponent("link.mp4")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
+    #expect(SubtitleExporter.isSameFile(source, link))
+    await #expect(throws: SubtitleExportError.self) {
+      try await SubtitleExporter.export(AVURLAsset(url: source), subtitles: band, to: link)
+    }
+    #expect(
+      try FileManager.default.attributesOfItem(atPath: source.path)[.size] as? Int == length)
+
+    // A file that was there is still there when the export fails...
+    let result = folder.appendingPathComponent("result.mp4")
+    try Data("kept".utf8).write(to: result)
+    let sound = folder.appendingPathComponent("sound.m4a")
+    try Data("not a video".utf8).write(to: sound)
+    await #expect(throws: (any Error).self) {
+      try await SubtitleExporter.export(AVURLAsset(url: sound), subtitles: band, to: result)
+    }
+    #expect(try Data(contentsOf: result) == Data("kept".utf8))
+    // ...and gives way to the video once it is whole.
+    try await SubtitleExporter.export(AVURLAsset(url: source), subtitles: band, to: result)
+    #expect(try await AVURLAsset(url: result).loadTracks(withMediaType: .video).count == 1)
+    #expect(!SubtitleExporter.isSameFile(source, result))
+  }
+
+  @Test func aLookThatWasDamagedIsStillDrawn() {
+    var document = band
+    document.style.fontSize = 1e300
+    document.style.outline = 1e300
+    document.style.padding = 1e300
+    document.style.backgroundBlur = 1e300
+    let drawn = SubtitleRenderer(document).image(over: grey, at: 1.5)
+    #expect(drawn.extent == grey.extent)
+    #expect(SubtitleRenderer(document).movable(at: 1.5, in: size) != nil)
+  }
+
   @Test func theSizesOfAnExportKeepTheShapeOfThePicture() {
     let wide = CGSize(width: 1920, height: 1080)
     #expect(SubtitleExportOptions.heights(under: wide) == [720, 480])

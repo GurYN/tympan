@@ -67,7 +67,7 @@ public final class SubtitleRenderer: @unchecked Sendable {
       let radius =
         style.background == .band
         ? 0 : min(box.width, box.height) / 2 * min(max(style.cornerRadius, 0), 1)
-      let sigma = max(0, style.backgroundBlur) * frame.height * 0.03
+      let sigma = min(max(style.backgroundBlur, 0), 1) * frame.height * 0.03
       if sigma > 0.5 {
         // Only what is behind the background is blurred, with enough around it to blur from.
         let around = box.insetBy(dx: -3 * sigma, dy: -3 * sigma).intersection(frame)
@@ -189,7 +189,10 @@ public final class SubtitleRenderer: @unchecked Sendable {
     guard let cue = document.cue(at: time) else { return nil }
     let written = document.written(cue)
     guard !written.isEmpty else { return nil }
-    let text = text(written, style: document.style, in: size)
+    // The same look as the one drawn, so that the text drawn for the picture is reused.
+    var style = document.style
+    style.textColor = document.textColor(of: cue)
+    let text = text(written, style: style, in: size)
     let padding = Self.padding(document.style, in: CGRect(origin: .zero, size: size))
     return CGSize(width: text.size.width + 2 * padding, height: text.size.height + 2 * padding)
   }
@@ -209,7 +212,7 @@ public final class SubtitleRenderer: @unchecked Sendable {
   private static func fraction(_ value: Double) -> CGFloat { CGFloat(min(max(value, 0), 1)) }
 
   private static func padding(_ style: SubtitleStyle, in frame: CGRect) -> CGFloat {
-    style.background == .none ? 0 : (max(0, style.padding) * frame.height).rounded()
+    style.background == .none ? 0 : (min(max(style.padding, 0), 0.2) * frame.height).rounded()
   }
 
   private static func roundedRectangle(_ rect: CGRect, radius: CGFloat, color: CIColor)
@@ -246,8 +249,10 @@ public final class SubtitleRenderer: @unchecked Sendable {
   }
 
   private static func draw(_ text: String, style: SubtitleStyle, in size: CGSize) -> DrawnText {
-    let fontSize = max(4, style.fontSize * size.height)
-    let outline = max(0, style.outline) * size.height
+    // What is kept may have been damaged: letters higher than half the picture, or an
+    // outline thicker than a twentieth of it, would ask for a drawing too large to make.
+    let fontSize = max(4, min(max(style.fontSize, 0), 0.5) * size.height)
+    let outline = min(max(style.outline, 0), 0.05) * size.height
     let font = font(style, size: fontSize)
 
     var alignment = CTTextAlignment.center
@@ -282,9 +287,12 @@ public final class SubtitleRenderer: @unchecked Sendable {
     let shadow = style.hasShadow ? fontSize * 0.3 : 0
     let margin = ceil(outline + shadow) + 2
 
-    let width = Int(lines.width + 2 * margin)
-    let height = Int(lines.height + 2 * margin)
+    let room = CGSize(width: lines.width + 2 * margin, height: lines.height + 2 * margin)
+    let (width, height) =
+      room.width.isFinite && room.height.isFinite && room.width < 16_384 && room.height < 16_384
+      ? (Int(room.width), Int(room.height)) : (0, 0)
     guard
+      width > 0, height > 0,
       let context = CGContext(
         data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
         space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),

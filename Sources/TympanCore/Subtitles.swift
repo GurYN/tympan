@@ -157,15 +157,16 @@ public struct PictureAdjustment: Codable, Sendable, Equatable {
 
   public init() {}
 
+  /// What is kept may be older or damaged: a value that cannot be read is left at 0.
   public init(from decoder: any Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
-    brightness = try values.decodeIfPresent(Double.self, forKey: .brightness) ?? 0
-    contrast = try values.decodeIfPresent(Double.self, forKey: .contrast) ?? 0
-    saturation = try values.decodeIfPresent(Double.self, forKey: .saturation) ?? 0
-    highlights = try values.decodeIfPresent(Double.self, forKey: .highlights) ?? 0
-    shadows = try values.decodeIfPresent(Double.self, forKey: .shadows) ?? 0
-    warmth = try values.decodeIfPresent(Double.self, forKey: .warmth) ?? 0
-    fillsLandscape = try values.decodeIfPresent(Bool.self, forKey: .fillsLandscape) ?? false
+    brightness = (try? values.decodeIfPresent(Double.self, forKey: .brightness)) ?? 0
+    contrast = (try? values.decodeIfPresent(Double.self, forKey: .contrast)) ?? 0
+    saturation = (try? values.decodeIfPresent(Double.self, forKey: .saturation)) ?? 0
+    highlights = (try? values.decodeIfPresent(Double.self, forKey: .highlights)) ?? 0
+    shadows = (try? values.decodeIfPresent(Double.self, forKey: .shadows)) ?? 0
+    warmth = (try? values.decodeIfPresent(Double.self, forKey: .warmth)) ?? 0
+    fillsLandscape = (try? values.decodeIfPresent(Bool.self, forKey: .fillsLandscape)) ?? false
   }
 }
 
@@ -192,18 +193,21 @@ public struct SubtitleDocument: Codable, Sendable, Equatable {
     self.style = style
   }
 
-  /// Subtitles kept by an earlier version have no language, which is as it was said.
+  /// Subtitles kept by an earlier version have no language, which is as it was said. Apart
+  /// from the subtitles themselves, what cannot be read starts again as it does for a new
+  /// video, so that one damaged value does not lose the work on the others.
   public init(from decoder: any Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
     cues = try values.decode([SubtitleCue].self, forKey: .cues)
-    style = try values.decodeIfPresent(SubtitleStyle.self, forKey: .style) ?? SubtitleStyle()
-    language = try values.decodeIfPresent(String.self, forKey: .language)
-    others = try values.decodeIfPresent([String: [SubtitleCue]].self, forKey: .others) ?? [:]
-    speakerNames = try values.decodeIfPresent([Int: String].self, forKey: .speakerNames) ?? [:]
+    style = (try? values.decodeIfPresent(SubtitleStyle.self, forKey: .style)) ?? SubtitleStyle()
+    language = (try? values.decodeIfPresent(String.self, forKey: .language)) ?? nil
+    others = (try? values.decodeIfPresent([String: [SubtitleCue]].self, forKey: .others)) ?? [:]
+    speakerNames = (try? values.decodeIfPresent([Int: String].self, forKey: .speakerNames)) ?? [:]
     speakerColors =
-      try values.decodeIfPresent([Int: SubtitleColor].self, forKey: .speakerColors) ?? [:]
+      (try? values.decodeIfPresent([Int: SubtitleColor].self, forKey: .speakerColors)) ?? [:]
     picture =
-      try values.decodeIfPresent(PictureAdjustment.self, forKey: .picture) ?? PictureAdjustment()
+      (try? values.decodeIfPresent(PictureAdjustment.self, forKey: .picture))
+      ?? PictureAdjustment()
   }
 
   /// The color of a speaker: the one chosen for them, or the one of their turn.

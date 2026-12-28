@@ -190,4 +190,18 @@ import Testing
 
     #expect(try JSONDecoder().decode(SubtitleDocument.self, from: kept) == document)
   }
+
+  @Test func subtitlesWithADamagedValueKeepTheirCues() throws {
+    let kept = """
+      {"cues": [{"id": "\(UUID().uuidString)", "text": "Hello", "start": 0, "end": 1}],
+       "picture": {"brightness": "a lot", "contrast": 0.5}, "language": 3,
+       "speakerNames": "nobody"}
+      """
+    let document = try JSONDecoder().decode(SubtitleDocument.self, from: Data(kept.utf8))
+    #expect(document.cues.map(\.text) == ["Hello"])
+    #expect(document.picture.brightness == 0)
+    #expect(document.picture.contrast == 0.5)
+    #expect(document.language == nil)
+    #expect(document.speakerNames.isEmpty)
+  }
 }

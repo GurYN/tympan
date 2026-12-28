@@ -76,7 +76,7 @@ public struct SubtitleExportOptions: Codable, Sendable, Equatable {
   /// About how many bytes the file is, for a video that lasts `duration` seconds.
   public func bytes(of original: CGSize, frameRate: Double, duration: Double) -> Int64 {
     let bits = Double(bitRate(of: original, frameRate: frameRate) + Self.soundBitRate)
-    return Int64(bits * max(0, duration) / 8)
+    return duration.isFinite ? Int64(bits * max(0, duration) / 8) : 0
   }
 }
 
@@ -157,9 +157,27 @@ public enum SubtitleExporter {
     let duration = try await asset.load(.duration).seconds
     let frameRate = Double(try await picture.first?.load(.nominalFrameRate) ?? 30)
 
+    // Never over the video it is made from, whatever the path that leads to it: it is still
+    // being read.
+    if let source = (asset as? AVURLAsset)?.url, isSameFile(source, url) {
+      throw SubtitleExportError.cannotExport(
+        reason: "it cannot be written over the video it is made from.")
+    }
+    // Written beside where it goes, and put there only once it is whole: a file that was
+    // there is kept if the export fails or is cancelled.
+    let files = FileManager.default
+    let folder: URL
     do {
-      // An export does not write over a file.
-      try? FileManager.default.removeItem(at: url)
+      folder = try files.url(
+        for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
+    } catch {
+      throw SubtitleExportError.cannotExport(reason: error.localizedDescription)
+    }
+    defer { try? files.removeItem(at: folder) }
+    let destination = url
+    let url = folder.appendingPathComponent(destination.lastPathComponent)
+
+    do {
       let reader = try AVAssetReader(asset: asset)
       let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
       writer.shouldOptimizeForNetworkUse = true
@@ -204,7 +222,9 @@ public enum SubtitleExporter {
         let fits = format?.mediaSubType == .mpeg4AAC
         let output = AVAssetReaderTrackOutput(
           track: sound,
-          outputSettings: fits ? nil : [AVFormatIDKey: kAudioFormatLinearPCM])
+          // Written again, the sound is read as the two channels that are written.
+          outputSettings: fits
+            ? nil : [AVFormatIDKey: kAudioFormatLinearPCM, AVNumberOfChannelsKey: 2])
         let input = AVAssetWriterInput(
           mediaType: .audio,
           outputSettings: fits
@@ -267,17 +287,35 @@ public enum SubtitleExporter {
         writer.cancelWriting()
         throw reader.error ?? SubtitleExportError.cannotExport(reason: "it cannot be read.")
       }
-      await writer.finishWriting()
+      if writer.status == .writing { await writer.finishWriting() }
       if writer.status != .completed {
+        writer.cancelWriting()
         throw writer.error ?? SubtitleExportError.cannotExport(reason: "it cannot be written.")
+      }
+      if files.fileExists(atPath: destination.path) {
+        _ = try files.replaceItemAt(destination, withItemAt: url)
+      } else {
+        try files.moveItem(at: url, to: destination)
       }
       progress(1)
     } catch {
-      try? FileManager.default.removeItem(at: url)
       if Task.isCancelled || error is CancellationError { throw CancellationError() }
       if let error = error as? SubtitleExportError { throw error }
       throw SubtitleExportError.cannotExport(reason: error.localizedDescription)
     }
+  }
+
+  /// True when two locations are one file, however each is written: another case, another
+  /// form of an accent, a link on the way.
+  public static func isSameFile(_ one: URL, _ other: URL) -> Bool {
+    let identity = { (url: URL) in
+      // A link is followed: its own identity is not the one of the file it leads to.
+      (try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.fileResourceIdentifierKey]))?
+        .fileResourceIdentifier
+    }
+    if let first = identity(one), let second = identity(other) { return first.isEqual(second) }
+    return one.standardizedFileURL.resolvingSymlinksInPath()
+      == other.standardizedFileURL.resolvingSymlinksInPath()
   }
 
   /// Passes everything a reader gives to a writer, as fast as the writer takes it, and says
