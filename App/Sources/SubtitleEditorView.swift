@@ -590,8 +590,8 @@ private struct SubtitleStylePanel: View {
   }
 
   @State private var tab = Tab.text
-  /// True while the line about the ending is open on what it is for.
-  @State private var showsWhy = false
+  /// True while the line about the ending is open.
+  @State private var showsEnding = false
 
   /// The tab shown: a video without speakers has no tab for them.
   private var shown: Tab { tab == .speakers && speakers.isEmpty ? .text : tab }
@@ -737,37 +737,31 @@ private struct SubtitleStylePanel: View {
     }
   }
 
-  /// Under every tab, on one line: how the exported video ends. The line opens on why, and
-  /// on how to help Tympan go on.
+  /// Under every tab, one line that says how the exported video ends. It has to be opened
+  /// to change that, which shows what the ending is for and how to help Tympan go on.
   private var ending: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(spacing: 6) {
-        Button {
-          withAnimation(.easeOut(duration: 0.15)) { showsWhy.toggle() }
-        } label: {
-          HStack(spacing: 6) {
-            Image(systemName: "chevron.right")
-              .font(.system(size: 9, weight: .semibold))
-              .foregroundStyle(Theme.textTertiary)
-              .rotationEffect(.degrees(showsWhy ? 90 : 0))
-            Text("End with “Made with Tympan”")
-              .font(.system(size: 12))
-              .foregroundStyle(Theme.textSecondary)
-          }
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .contentShape(Rectangle())
+    VStack(alignment: .leading, spacing: 9) {
+      Button {
+        withAnimation(.easeOut(duration: 0.15)) { showsEnding.toggle() }
+      } label: {
+        HStack(spacing: 6) {
+          Image(systemName: "chevron.right")
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(Theme.textTertiary)
+            .rotationEffect(.degrees(showsEnding ? 90 : 0))
+          Text("Ending")
+            .font(.system(size: 12))
+            .foregroundStyle(Theme.textSecondary)
+          Spacer()
+          Text(endsWithCredit ? "Made with Tympan" : "None")
+            .font(.system(size: 11.5))
+            .foregroundStyle(Theme.textTertiary)
         }
-        .buttonStyle(.plain)
-        .help(showsWhy ? "Hide what this ending is for" : "Show what this ending is for")
-        Toggle("End with “Made with Tympan”", isOn: $endsWithCredit)
-          .labelsHidden()
-          .toggleStyle(.switch)
-          .controlSize(.mini)
-          .help(
-            "The exported video ends with the logo of Tympan and the address of its site, for "
-              + "a few seconds")
+        .contentShape(Rectangle())
       }
-      if showsWhy {
+      .buttonStyle(.plain)
+      .help(showsEnding ? "Hide how the exported video ends" : "Choose how the exported video ends")
+      if showsEnding {
         Text(
           "Tympan is free and open source. This ending helps others find it, and a coffee "
             + "helps me keep improving it."
@@ -784,6 +778,17 @@ private struct SubtitleStylePanel: View {
         }
         .buttonStyle(.plain)
         .help("Open the page where Tympan can be supported")
+        Toggle(isOn: $endsWithCredit) {
+          Text("End with “Made with Tympan”")
+            .font(.system(size: 12))
+            .foregroundStyle(Theme.textSecondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+        .help(
+          "The exported video ends with the logo of Tympan and the address of its site, for a "
+            + "few seconds")
       }
     }
     .padding(.horizontal, 16)
