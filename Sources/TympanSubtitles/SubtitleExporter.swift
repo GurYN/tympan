@@ -1,4 +1,5 @@
 @preconcurrency import AVFoundation
+import CoreImage
 import Foundation
 import TympanCore
 
@@ -119,12 +120,12 @@ public enum SubtitleExporter {
   }
 
   /// Writes the video to `url` as an MP4 file with its sound, as large and as heavy as
-  /// `options` say. `progress` is told how far it is, from 0 to 1. Cancelling the task stops
+  /// `options` say, and ending with `credit` when there is one. `progress` is told how far it is, from 0 to 1. Cancelling the task stops
   /// it and leaves no file.
   public static func export(
     _ asset: AVAsset, subtitles: SubtitleDocument,
-    options: SubtitleExportOptions = SubtitleExportOptions(), to url: URL,
-    progress: @escaping @Sendable (Double) -> Void = { _ in }
+    options: SubtitleExportOptions = SubtitleExportOptions(), credit: SubtitleCredit? = nil,
+    to url: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }
   ) async throws {
     let composition = try await composition(
       for: asset, renderer: SubtitleRenderer(subtitles),
@@ -135,17 +136,19 @@ public enum SubtitleExporter {
     if let smaller = composition.mutableCopy() as? AVMutableVideoComposition, size != whole {
       smaller.renderSize = size
       return try await write(
-        asset, with: smaller, of: whole, options: options, to: url, progress: progress)
+        asset, with: smaller, of: whole, options: options, credit: credit, to: url,
+        progress: progress)
     }
     try await write(
-      asset, with: composition, of: whole, options: options, to: url, progress: progress)
+      asset, with: composition, of: whole, options: options, credit: credit, to: url,
+      progress: progress)
   }
 
   /// Reads the video through `composition` and writes it. `whole` is the size of its picture
   /// before it was asked smaller.
   private static func write(
     _ asset: AVAsset, with composition: AVVideoComposition, of whole: CGSize,
-    options: SubtitleExportOptions, to url: URL,
+    options: SubtitleExportOptions, credit: SubtitleCredit?, to url: URL,
     progress: @escaping @Sendable (Double) -> Void
   ) async throws {
     let size = composition.renderSize
@@ -229,8 +232,19 @@ public enum SubtitleExporter {
       await withTaskCancellationHandler {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
           let left = Countdown(heard == nil ? 1 : 2) { done.resume() }
-          move(pictures, to: written, on: DispatchQueue(label: "tympan.export.picture")) {
-            if duration > 0 { progress(min(1, max(0, $0.seconds / duration))) }
+          let length = duration + (credit?.duration ?? 0)
+          // The credit follows the last picture, unless the video was not read to its end.
+          let ending = credit.map { credit in
+            { @Sendable (last: CMSampleBuffer) -> (() -> CMSampleBuffer?)? in
+              stopped.status == .failed || stopped.status == .cancelled
+                ? nil : creditPictures(of: credit, after: last, frameRate: frameRate)
+            }
+          }
+          move(
+            pictures, to: written, on: DispatchQueue(label: "tympan.export.picture"),
+            then: ending
+          ) {
+            if length > 0 { progress(min(1, max(0, $0.seconds / length))) }
           } done: {
             left.one()
           }
@@ -267,23 +281,85 @@ public enum SubtitleExporter {
   }
 
   /// Passes everything a reader gives to a writer, as fast as the writer takes it, and says
-  /// when nothing is left.
+  /// when nothing is left. `then` is given the last thing passed, and may answer with what
+  /// makes more to write after it, one at a time until nil.
   private static func move(
     _ output: AVAssetReaderOutput, to input: AVAssetWriterInput, on queue: DispatchQueue,
+    then: (@Sendable (CMSampleBuffer) -> (() -> CMSampleBuffer?)?)? = nil,
     each: @escaping @Sendable (CMTime) -> Void, done: @escaping @Sendable () -> Void
   ) {
     nonisolated(unsafe) let output = output
     nonisolated(unsafe) let input = input
+    // Only this queue touches them, one call at a time.
+    nonisolated(unsafe) var last: CMSampleBuffer?
+    nonisolated(unsafe) var more: (() -> CMSampleBuffer?)?
+    nonisolated(unsafe) var isReading = true
     input.requestMediaDataWhenReady(on: queue) {
       while input.isReadyForMoreMediaData {
-        guard let sample = output.copyNextSampleBuffer(), input.append(sample) else {
-          // The end, or a failure that the reader or the writer tells afterwards.
+        var sample: CMSampleBuffer?
+        if isReading {
+          sample = output.copyNextSampleBuffer()
+          if sample == nil {
+            // The end of what is read, or a failure that the reader tells afterwards.
+            isReading = false
+            if let last, let then { more = then(last) }
+          }
+        }
+        if !isReading { sample = more?() }
+        guard let sample, input.append(sample) else {
           input.markAsFinished()
           done()
           return
         }
+        if isReading { last = sample }
         each(sample.presentationTimeStamp)
       }
+    }
+  }
+
+  /// What makes the pictures of the credit, one at each call, to follow `last`: the same
+  /// size, the same kind of picture, the same colors.
+  private static func creditPictures(
+    of credit: SubtitleCredit, after last: CMSampleBuffer, frameRate: Double
+  ) -> (() -> CMSampleBuffer?)? {
+    guard let ended = last.imageBuffer else { return nil }
+    let size = CGSize(width: CVPixelBufferGetWidth(ended), height: CVPixelBufferGetHeight(ended))
+    let rate = frameRate.isFinite && frameRate >= 1 ? min(frameRate, 60) : 30
+    let step = CMTime(value: 1000, timescale: CMTimeScale((rate * 1000).rounded()))
+    let shown = last.duration.isValid && last.duration.seconds > 0 ? last.duration : step
+    let start = last.presentationTimeStamp + shown
+    let count = Int((credit.duration * rate).rounded())
+    let card = credit.card(in: size)
+    let over = CIImage(cvPixelBuffer: ended)
+    let context = CIContext()
+    let colors = CVBufferCopyAttachments(ended, .shouldPropagate)
+    let space = CGColorSpace(name: CGColorSpace.itur_709)
+    var index = 0
+    return {
+      guard index < count else { return nil }
+      defer { index += 1 }
+      var made: CVPixelBuffer?
+      CVPixelBufferCreate(
+        nil, Int(size.width), Int(size.height), CVPixelBufferGetPixelFormatType(ended),
+        [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary, &made)
+      guard let made else { return nil }
+      if let colors { CVBufferSetAttachments(made, colors, .shouldPropagate) }
+      context.render(
+        credit.image(at: Double(index) / rate, card: card, over: over, in: size), to: made,
+        bounds: CGRect(origin: .zero, size: size), colorSpace: space)
+      var format: CMVideoFormatDescription?
+      CMVideoFormatDescriptionCreateForImageBuffer(
+        allocator: nil, imageBuffer: made, formatDescriptionOut: &format)
+      guard let format else { return nil }
+      var timing = CMSampleTimingInfo(
+        duration: step,
+        presentationTimeStamp: start + CMTimeMultiply(step, multiplier: Int32(index)),
+        decodeTimeStamp: .invalid)
+      var sample: CMSampleBuffer?
+      CMSampleBufferCreateReadyWithImageBuffer(
+        allocator: nil, imageBuffer: made, formatDescription: format, sampleTiming: &timing,
+        sampleBufferOut: &sample)
+      return sample
     }
   }
 

@@ -97,6 +97,20 @@ final class SubtitleEditor {
   var exportOptions = SubtitleExportOptions()
   /// True when the video is higher than it is wide: it can be made a wide one.
   private(set) var isUpright = false
+  private static let creditKey = "subtitleCredit"
+  /// True when an exported video ends with the logo of Tympan and the address of its site.
+  /// Unlike its size, this is chosen once for every video.
+  var endsWithCredit = UserDefaults.standard.object(forKey: creditKey) as? Bool ?? true {
+    didSet { UserDefaults.standard.set(endsWithCredit, forKey: Self.creditKey) }
+  }
+
+  /// What an exported video ends with, with the logo of the application.
+  private var credit: SubtitleCredit? {
+    guard endsWithCredit else { return nil }
+    var place = CGRect(x: 0, y: 0, width: 512, height: 512)
+    return SubtitleCredit(
+      logo: NSApp.applicationIconImage?.cgImage(forProposedRect: &place, context: nil, hints: nil))
+  }
   /// The pictures a second of the video.
   private(set) var frameRate = 30.0
 
@@ -116,7 +130,8 @@ final class SubtitleEditor {
 
   /// About how many bytes the exported video is.
   var exportBytes: Int64 {
-    exportOptions.bytes(of: pictureSize, frameRate: frameRate, duration: duration)
+    exportOptions.bytes(
+      of: pictureSize, frameRate: frameRate, duration: duration + (credit?.duration ?? 0))
   }
 
   init(entry: Int64, history: HistoryCenter) {
@@ -614,10 +629,13 @@ final class SubtitleEditor {
     export = .running(0)
     let subtitles = document
     let options = exportOptions
+    let credit = credit
     exporting = Task {
       let started = ContinuousClock.now
       do {
-        try await SubtitleExporter.export(asset, subtitles: subtitles, options: options, to: url) {
+        try await SubtitleExporter.export(
+          asset, subtitles: subtitles, options: options, credit: credit, to: url
+        ) {
           done in
           Task { @MainActor in
             if case .running = self.export { self.export = .running(done) }

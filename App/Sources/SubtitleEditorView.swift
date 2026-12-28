@@ -241,6 +241,12 @@ struct SubtitleEditorView: View {
         }
       }
       .font(.system(size: 12.5))
+      Toggle("End with “Made with Tympan”", isOn: $editor.endsWithCredit)
+        .toggleStyle(.checkbox)
+        .font(.system(size: 12.5))
+        .help(
+          "The video ends with the logo of Tympan and the address of its site, for a few "
+            + "seconds")
       Text(
         "About \(editor.exportBytes.formatted(.byteCount(style: .file))) · MP4, H.264"
       )

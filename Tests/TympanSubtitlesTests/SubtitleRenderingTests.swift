@@ -247,6 +247,39 @@ import TympanCore
     #expect(abs(try await exported.load(.duration).seconds - 1) < 0.15)
   }
 
+  @Test func theExportedVideoEndsWithItsCredit() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "tympan-subtitles-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let source = folder.appendingPathComponent("source.mp4")
+    let result = folder.appendingPathComponent("result.mp4")
+    try await video(at: source)
+
+    var credit = SubtitleCredit(logo: nil)
+    credit.duration = 1
+    try await SubtitleExporter.export(
+      AVURLAsset(url: source), subtitles: band, credit: credit, to: result)
+
+    let exported = AVURLAsset(url: result)
+    // A second of video, and a second of credit after it.
+    #expect(abs(try await exported.load(.duration).seconds - 2) < 0.15)
+    let generator = AVAssetImageGenerator(asset: exported)
+    generator.requestedTimeToleranceBefore = .zero
+    generator.requestedTimeToleranceAfter = .zero
+    let end = CIImage(
+      cgImage: try await generator.image(at: CMTime(value: 19, timescale: 10)).image)
+    // The dark of the credit in a corner, where the video was grey, and its title in white.
+    #expect(color(of: end, x: 5, y: 5)[1] < 60)
+    var lightest: UInt8 = 0
+    for x in stride(from: 100, to: 220, by: 5) {
+      for y in stride(from: 70, to: 110, by: 4) {
+        lightest = max(lightest, color(of: end, x: x, y: y)[1])
+      }
+    }
+    #expect(lightest > 150)
+  }
+
   @Test func theSizesOfAnExportKeepTheShapeOfThePicture() {
     let wide = CGSize(width: 1920, height: 1080)
     #expect(SubtitleExportOptions.heights(under: wide) == [720, 480])
