@@ -132,18 +132,27 @@ public struct SubtitleStyle: Codable, Sendable, Equatable {
 public struct PictureAdjustment: Codable, Sendable, Equatable {
   public var brightness = 0.0
   public var contrast = 0.0
+  /// The light parts of the picture alone, darker or lighter.
+  public var highlights = 0.0
+  /// The dark parts of the picture alone, darker or lighter.
+  public var shadows = 0.0
   /// How vivid the colors are: -1 leaves only grays.
   public var saturation = 0.0
+  /// Colder, toward blue, or warmer, toward orange.
+  public var warmth = 0.0
   /// True when an upright video is made a wide one: the video stays whole in the middle,
   /// over itself made larger and blurred, which fills the sides.
   public var fillsLandscape = false
 
   /// True when the colors of the picture are left as they are.
-  public var keepsColors: Bool { brightness == 0 && contrast == 0 && saturation == 0 }
+  public var keepsColors: Bool {
+    brightness == 0 && contrast == 0 && highlights == 0 && shadows == 0 && saturation == 0
+      && warmth == 0
+  }
 
   /// Leaves the colors of the picture as they are.
   public mutating func resetColors() {
-    (brightness, contrast, saturation) = (0, 0, 0)
+    (brightness, contrast, highlights, shadows, saturation, warmth) = (0, 0, 0, 0, 0, 0)
   }
 
   public init() {}
@@ -153,6 +162,9 @@ public struct PictureAdjustment: Codable, Sendable, Equatable {
     brightness = try values.decodeIfPresent(Double.self, forKey: .brightness) ?? 0
     contrast = try values.decodeIfPresent(Double.self, forKey: .contrast) ?? 0
     saturation = try values.decodeIfPresent(Double.self, forKey: .saturation) ?? 0
+    highlights = try values.decodeIfPresent(Double.self, forKey: .highlights) ?? 0
+    shadows = try values.decodeIfPresent(Double.self, forKey: .shadows) ?? 0
+    warmth = try values.decodeIfPresent(Double.self, forKey: .warmth) ?? 0
     fillsLandscape = try values.decodeIfPresent(Bool.self, forKey: .fillsLandscape) ?? false
   }
 }

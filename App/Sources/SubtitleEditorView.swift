@@ -698,10 +698,15 @@ private struct SubtitleStylePanel: View {
                     + "itself blurred")
               }
             }
-            section("Colors") {
+            section("Light") {
               slider("Brightness", $picture.brightness, in: -1...1)
               slider("Contrast", $picture.contrast, in: -1...1)
+              slider("Highlights", $picture.highlights, in: -1...1)
+              slider("Shadows", $picture.shadows, in: -1...1)
+            }
+            section("Color") {
               slider("Saturation", $picture.saturation, in: -1...1)
+              slider("Warmth", $picture.warmth, in: -1...1)
             }
           }
         }
@@ -712,9 +717,9 @@ private struct SubtitleStylePanel: View {
       // What brings back the start of what the tab sets, always in reach.
       HStack {
         if shown == .picture {
-          Button("Reset the Colors") { picture.resetColors() }
+          Button("Reset the Picture") { picture.resetColors() }
             .disabled(picture.keepsColors)
-            .help("Show the video in its own colors")
+            .help("Show the video in its own light and colors")
         } else {
           Button("Reset the Look") { reset?() }
             .disabled(reset == nil)

@@ -106,12 +106,34 @@ public final class SubtitleRenderer: @unchecked Sendable {
   private static func adjusted(_ picture: CIImage, by adjustment: PictureAdjustment) -> CIImage {
     guard !adjustment.keepsColors else { return picture }
     let amount = { (value: Double) in min(max(value, -1), 1) }
-    let filter = CIFilter.colorControls()
-    filter.inputImage = picture
-    filter.brightness = Float(amount(adjustment.brightness) * 0.25)
-    filter.contrast = Float(1 + amount(adjustment.contrast) * 0.5)
-    filter.saturation = Float(1 + amount(adjustment.saturation))
-    return filter.outputImage?.cropped(to: picture.extent) ?? picture
+    var result = picture
+    if adjustment.highlights != 0 || adjustment.shadows != 0 {
+      // A curve that moves the dark quarter and the light quarter, and leaves the ends.
+      let curve = CIFilter.toneCurve()
+      curve.inputImage = result
+      curve.point0 = CGPoint(x: 0, y: 0)
+      curve.point1 = CGPoint(x: 0.25, y: 0.25 + amount(adjustment.shadows) * 0.15)
+      curve.point2 = CGPoint(x: 0.5, y: 0.5)
+      curve.point3 = CGPoint(x: 0.75, y: 0.75 + amount(adjustment.highlights) * 0.15)
+      curve.point4 = CGPoint(x: 1, y: 1)
+      result = curve.outputImage ?? result
+    }
+    if adjustment.warmth != 0 {
+      let white = CIFilter.temperatureAndTint()
+      white.inputImage = result
+      white.neutral = CIVector(x: 6500, y: 0)
+      white.targetNeutral = CIVector(x: 6500 - amount(adjustment.warmth) * 2500, y: 0)
+      result = white.outputImage ?? result
+    }
+    if adjustment.brightness != 0 || adjustment.contrast != 0 || adjustment.saturation != 0 {
+      let filter = CIFilter.colorControls()
+      filter.inputImage = result
+      filter.brightness = Float(amount(adjustment.brightness) * 0.25)
+      filter.contrast = Float(1 + amount(adjustment.contrast) * 0.5)
+      filter.saturation = Float(1 + amount(adjustment.saturation))
+      result = filter.outputImage ?? result
+    }
+    return result.cropped(to: picture.extent)
   }
 
   /// The picture at another size, in the same shape.

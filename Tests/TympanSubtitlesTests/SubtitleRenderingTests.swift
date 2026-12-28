@@ -67,6 +67,34 @@ import TympanCore
     let red = CIImage(color: CIColor(red: 1, green: 0, blue: 0)).cropped(to: grey.extent)
     let gray = color(of: SubtitleRenderer(document).image(over: red, at: 5), x: 160, y: 20)
     #expect(abs(Int(gray[0]) - Int(gray[1])) < 3 && abs(Int(gray[1]) - Int(gray[2])) < 3)
+
+    // Warmer is more red than blue, colder the other way.
+    document.picture = PictureAdjustment()
+    document.picture.warmth = 1
+    let warm = color(of: SubtitleRenderer(document).image(over: grey, at: 5), x: 160, y: 20)
+    #expect(warm[0] > warm[2] + 10)
+    document.picture.warmth = -1
+    let cold = color(of: SubtitleRenderer(document).image(over: grey, at: 5), x: 160, y: 20)
+    #expect(cold[2] > cold[0] + 10)
+
+    // The dark parts are made lighter without the light ones, and the other way round.
+    let shade = { (level: CGFloat) in
+      CIImage(color: CIColor(red: level, green: level, blue: level)).cropped(to: grey.extent)
+    }
+    let level = { (adjustment: PictureAdjustment, light: CGFloat) -> Int in
+      var document = SubtitleDocument(cues: [])
+      document.picture = adjustment
+      return Int(
+        color(of: SubtitleRenderer(document).image(over: shade(light), at: 5), x: 9, y: 9)[0])
+    }
+    var lifted = PictureAdjustment()
+    lifted.shadows = 1
+    #expect(level(lifted, 0.2) > level(PictureAdjustment(), 0.2) + 10)
+    #expect(abs(level(lifted, 0.9) - level(PictureAdjustment(), 0.9)) < 6)
+    var dimmed = PictureAdjustment()
+    dimmed.highlights = -1
+    #expect(level(dimmed, 0.8) < level(PictureAdjustment(), 0.8) - 10)
+    #expect(abs(level(dimmed, 0.1) - level(PictureAdjustment(), 0.1)) < 6)
   }
 
   @Test func anUprightPictureIsPutWholeInAWideOneOverItselfBlurred() {
